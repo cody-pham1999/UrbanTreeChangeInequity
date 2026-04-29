@@ -1,0 +1,3371 @@
+---
+title: "finalGreenInequityEDA"
+author: "Cody Pham"
+date: "2024-10-28"
+output: html_document
+---
+
+# get set up
+```{r}
+library(tidyverse)
+# library(sjPlot) ## for plot_model function
+# library(car) ## for vif function
+
+# library(lme4)
+# library(lmerTest)
+
+library(sf)
+library(spdep) ## for checking Moran's I
+library(spatialreg) ## for spatial lag models
+
+library(scales) ## for adding commas to ggplot
+
+library(ggExtra) ## for side density plots
+
+# set theme for plots
+theme_set(theme_bw())
+
+# read in data
+## read in census tract data
+tract.allurban.pop2010.df <- readRDS("data/USCensusTracts2010UrbanDATAONLY_2025-08-02.rds")
+## save df
+# write_rds(tract.allurban.pop2010.df, "data/USCensusTracts2010UrbanDATAONLY_2025-08-02.rds")
+
+# read in spatial tracts data
+# read in census tracts spatial object with all data and dataframe only
+tract.allurban.pop2010 <- read_sf("data/USCensusTracts2010Urban.shp")
+
+## save tracts objects
+# st_write(tract.allurban.pop2010, "data/USCensusTracts2010Urban.shp", append = F)
+# write_rds(tract.allurban.pop2010.df, "data/USCensusTracts2010UrbanDATAONLY_12-13.rds")
+
+
+## join cols from non spatial tracts data to spatial object (bc names rly weird w/ spatial tracts bc shortens col names when save)
+### remove all cols except geoid for join
+tract.allurban.pop2010 <- tract.allurban.pop2010 %>% 
+  dplyr::select(GEOID)
+  
+### add cols from non spatial object
+tract.allurban.pop2010 <- left_join(tract.allurban.pop2010, tract.allurban.pop2010.df, by = "GEOID")
+
+## set up lst data with l5, l7, and  l8 data
+tract.allurban.pop2010.df <- tract.allurban.pop2010.df %>% 
+  mutate(
+         # LSTchange00_20 = LST2020L8mean - LST2000L5mean,
+         # LST2000mean = LST2000L5mean,
+         LSTchange00_20 = ((LST2020L8mean + LST2020mean)/2) -
+                                ((LST2000L5mean + LST2000mean)/2)
+         )
+
+tract.allurban.pop2010 <- tract.allurban.pop2010 %>% 
+  mutate(
+         # LSTchange00_20 = LST2020L8mean - LST2000L5mean,
+         # LST2000mean = LST2000L5mean,
+         LSTchange00_20 = ((LST2020L8mean + LST2020mean)/2) -
+                                ((LST2000L5mean + LST2000mean)/2)
+         )
+
+# save census tracts shapefile
+# st_write(tract.allurban.pop2010, "data/USCensusTracts2010Urban_2025-08-02.shp")
+```
+
+
+
+
+
+
+```{r}
+# load fonts https://towardsdev.com/simple-guide-changing-fonts-in-ggplot2-with-extrafont-8f5100855f4
+library(extrafont)
+font_import(prompt = FALSE, pattern = "tahoma")
+loadfonts(device = "win")
+# windowsFonts() ## check what fonts available
+```
+
+
+
+
+# look at patterns in example cities
+```{r}
+# example cities
+## New York--Newark, NY--NJ--CT Urbanized Area	
+## Houston, TX Urbanized Area
+## San Francisco--Oakland, CA Urbanized Area	
+## Omaha, NE--IA Urbanized Area	
+
+# tree cover change x income
+tract.EDA.dat %>% 
+  filter(NAMELSAD10 == "New York--Newark, NY--NJ--CT Urbanized Area") %>% ##
+  dplyr::select(HINC19, PWHITE20, treecovPropChange00_20, treecovProp2020) %>% 
+  ggplot(aes(HINC19, treecovPropChange00_20)) +
+  geom_point(color = "#014421", alpha = 0.5)
+
+tract.EDA.dat %>% 
+  filter(NAMELSAD10 == "Houston, TX Urbanized Area") %>% ##
+  dplyr::select(HINC19, PWHITE20, treecovPropChange00_20, treecovProp2020) %>% 
+  ggplot(aes(HINC19, treecovPropChange00_20)) +
+  geom_point(color = "#014421", alpha = 0.5)
+
+tract.EDA.dat %>% 
+  filter(NAMELSAD10 == "Omaha, NE--IA Urbanized Area") %>% ##
+  dplyr::select(HINC19, PWHITE20, treecovPropChange00_20, treecovProp2020) %>% 
+  ggplot(aes(HINC19, treecovPropChange00_20)) +
+  geom_point(color = "#014421", alpha = 0.5)
+
+tract.EDA.dat %>% 
+  filter(NAMELSAD10 == "San Francisco--Oakland, CA Urbanized Area") %>% ##
+  dplyr::select(HINC19, PWHITE20, treecovPropChange00_20, treecovProp2020) %>% 
+  ggplot(aes(HINC19, treecovPropChange00_20)) +
+  geom_point(color = "#014421", alpha = 0.5)
+
+#-----------------------------------------------------------------
+
+# tree cover change x pwhite
+tract.EDA.dat %>% 
+  filter(NAMELSAD10 == "New York--Newark, NY--NJ--CT Urbanized Area") %>% 
+  dplyr::select(HINC19, PWHITE20, treecovPropChange00_20, treecovProp2020) %>% 
+  ggplot(aes(PWHITE20, treecovPropChange00_20)) +
+  geom_point(color = "#014421", alpha = 0.5)
+
+tract.EDA.dat %>% 
+  filter(NAMELSAD10 == "Houston, TX Urbanized Area") %>% 
+  dplyr::select(HINC19, PWHITE20, treecovPropChange00_20, treecovProp2020) %>% 
+  ggplot(aes(PWHITE20, treecovPropChange00_20)) +
+  geom_point(color = "#014421", alpha = 0.5)
+
+tract.EDA.dat %>% 
+  filter(NAMELSAD10 == "Omaha, NE--IA Urbanized Area") %>% ##
+  dplyr::select(HINC19, PWHITE20, treecovPropChange00_20, treecovProp2020) %>% 
+  ggplot(aes(PWHITE20, treecovPropChange00_20)) +
+  geom_point(color = "#014421", alpha = 0.5)
+
+tract.EDA.dat %>% 
+  filter(NAMELSAD10 == "San Francisco--Oakland, CA Urbanized Area") %>% ##
+  dplyr::select(HINC19, PWHITE20, treecovPropChange00_20, treecovProp2020) %>% 
+  ggplot(aes(PWHITE20, treecovPropChange00_20)) +
+  geom_point(color = "#014421", alpha = 0.5)
+
+#-----------------------------------------------------------------
+
+# LST change x tree cover
+tract.EDA.dat %>% 
+  filter(NAMELSAD10 == "New York--Newark, NY--NJ--CT Urbanized Area") %>% 
+  dplyr::select(HINC19, PWHITE20, LSTchange00_20, treecovProp2020) %>% 
+  ggplot(aes(treecovProp2020, LSTchange00_20)) +
+  geom_point(color = "red", alpha = 0.5)
+
+tract.EDA.dat %>% 
+  filter(NAMELSAD10 == "Houston, TX Urbanized Area") %>% ##
+  dplyr::select(HINC19, PWHITE20, LSTchange00_20, treecovProp2020) %>% 
+  ggplot(aes(treecovProp2020, LSTchange00_20)) +
+  geom_point(color = "red", alpha = 0.5)
+
+tract.EDA.dat %>% 
+  filter(NAMELSAD10 == "Omaha, NE--IA Urbanized Area") %>% ##
+  dplyr::select(HINC19, PWHITE20, LSTchange00_20, treecovProp2020) %>% 
+  ggplot(aes(treecovProp2020, LSTchange00_20)) +
+  geom_point(color = "red", alpha = 0.5)
+
+tract.EDA.dat %>% 
+  filter(NAMELSAD10 == "San Francisco--Oakland, CA Urbanized Area") %>% 
+  dplyr::select(HINC19, PWHITE20, LSTchange00_20, treecovProp2020) %>% 
+  ggplot(aes(treecovProp2020, LSTchange00_20)) +
+  geom_point(color = "red", alpha = 0.5)
+
+#-----------------------------------------------------------------
+
+# bird richness x tree cover
+tract.EDA.dat %>% 
+  filter(NAMELSAD10 == "New York--Newark, NY--NJ--CT Urbanized Area") %>% ##
+  dplyr::select(HINC19, PWHITE20, sppRichness2020AllLists, treecovProp2020) %>% 
+  ggplot(aes(treecovProp2020, sppRichness2020AllLists)) +
+  geom_point(color = "blue", alpha = 0.5)
+
+tract.EDA.dat %>% 
+  filter(NAMELSAD10 == "Houston, TX Urbanized Area") %>% 
+  dplyr::select(HINC19, PWHITE20, sppRichness2020AllLists, treecovProp2020) %>% 
+  ggplot(aes(treecovProp2020, sppRichness2020AllLists)) +
+  geom_point(color = "blue", alpha = 0.5)
+
+tract.EDA.dat %>% 
+  filter(NAMELSAD10 == "Omaha, NE--IA Urbanized Area") %>% 
+  dplyr::select(HINC19, PWHITE20, sppRichness2020AllLists, treecovProp2020) %>% 
+  ggplot(aes(treecovProp2020, sppRichness2020AllLists)) +
+  geom_point(color = "blue", alpha = 0.5)
+
+tract.EDA.dat %>% 
+  filter(NAMELSAD10 == "San Francisco--Oakland, CA Urbanized Area") %>% ##
+  dplyr::select(HINC19, PWHITE20, sppRichness2020AllLists, treecovProp2020) %>% 
+  ggplot(aes(treecovProp2020, sppRichness2020AllLists)) +
+  geom_point(color = "blue", alpha = 0.5)
+
+#-----------------------------------------------------------------
+
+# FMD x tree cover
+tract.EDA.dat %>% 
+  filter(NAMELSAD10 == "New York--Newark, NY--NJ--CT Urbanized Area") %>% ##
+  dplyr::select(HINC19, PWHITE20, MHLTH_CrudePrevWMean, treecovProp2020) %>% 
+  ggplot(aes(treecovProp2020, MHLTH_CrudePrevWMean)) +
+  geom_point(color = "purple", alpha = 0.5)
+
+tract.EDA.dat %>% 
+  filter(NAMELSAD10 == "Houston, TX Urbanized Area") %>% 
+  dplyr::select(HINC19, PWHITE20, MHLTH_CrudePrevWMean, treecovProp2020) %>% 
+  ggplot(aes(treecovProp2020, MHLTH_CrudePrevWMean)) +
+  geom_point(color = "purple", alpha = 0.5)
+
+tract.EDA.dat %>% 
+  filter(NAMELSAD10 == "Omaha, NE--IA Urbanized Area") %>% ##
+  dplyr::select(HINC19, PWHITE20, MHLTH_CrudePrevWMean, treecovProp2020) %>% 
+  ggplot(aes(treecovProp2020, MHLTH_CrudePrevWMean)) +
+  geom_point(color = "purple", alpha = 0.5)
+
+tract.EDA.dat %>% 
+  filter(NAMELSAD10 == "San Francisco--Oakland, CA Urbanized Area") %>% ##
+  dplyr::select(HINC19, PWHITE20, MHLTH_CrudePrevWMean, treecovProp2020) %>% 
+  ggplot(aes(treecovProp2020, MHLTH_CrudePrevWMean)) +
+  geom_point(color = "purple", alpha = 0.5)
+```
+
+# example numbers for results section
+```{r}
+## New York--Newark, NY--NJ--CT Urbanized Area	
+## Houston, TX Urbanized Area
+## San Francisco--Oakland, CA Urbanized Area	
+## Omaha, NE--IA Urbanized Area	
+
+# tree cover change x income
+tract.EDA.dat %>% 
+  filter(NAMELSAD10 == "New York--Newark, NY--NJ--CT Urbanized Area") %>% ##
+  dplyr::select(HINC19, PWHITE20, treecovPropChange00_20, treecovProp2020, treecovProp2000) %>% 
+  ggplot(aes(HINC19, treecovPropChange00_20)) +
+  geom_point(color = "#014421", alpha = 0.5)
+
+# get numbers for tree cover change within income categories (below and above 200% federal poverty line)
+## 52400 (200% federal poverty line for family of 4 in 2020)
+tract.EDA.dat %>% 
+  filter(NAMELSAD10 == "New York--Newark, NY--NJ--CT Urbanized Area",
+         HINC19 < 52400) %>%
+  dplyr::select(NAMELSAD10, HINC19, PWHITE20, treecovPropChange00_20, treecovProp2020, treecovProp2000) %>% 
+  summarize(mean(treecovPropChange00_20), sd(treecovPropChange00_20), mean(treecovProp2000))
+
+tract.EDA.dat %>% 
+  filter(NAMELSAD10 == "New York--Newark, NY--NJ--CT Urbanized Area",
+         HINC19 > 52400) %>%
+  dplyr::select(NAMELSAD10, HINC19, PWHITE20, treecovPropChange00_20, treecovProp2020, treecovProp2000) %>% 
+  summarize(mean(treecovPropChange00_20), sd(treecovPropChange00_20), mean(treecovProp2000))
+
+
+#-----------------------------------------------------------------
+tract.EDA.dat %>% 
+  filter(NAMELSAD10 == "New York--Newark, NY--NJ--CT Urbanized Area") %>% ##
+  dplyr::select(HINC19, PWHITE20, treecovPropChange00_20, treecovProp2020) %>% 
+  ggplot(aes(PWHITE20, treecovPropChange00_20)) +
+  geom_point(color = "#014421", alpha = 0.5)
+
+
+#-----------------------------------------------------------------
+
+# LST change x tree cover
+tract.EDA.dat %>% 
+  filter(NAMELSAD10 == "Houston, TX Urbanized Area") %>% ##
+  dplyr::select(HINC19, PWHITE20, LSTchange00_20, treecovProp2020) %>% 
+  ggplot(aes(treecovProp2020, LSTchange00_20)) +
+  geom_point(color = "red", alpha = 0.5)
+
+tract.EDA.dat %>% 
+  filter(NAMELSAD10 == "Houston, TX Urbanized Area") %>% ##
+  dplyr::select(HINC19, PWHITE20, LSTchange00_20, treecovProp2020) %>% 
+  ggplot(aes(PWHITE20, treecovProp2020)) +
+  geom_point(color = "red", alpha = 0.5)
+
+tract.EDA.dat %>% 
+  filter(NAMELSAD10 == "Houston, TX Urbanized Area") %>% 
+    ggplot(aes(PWHITE20)) +
+    geom_density()
+
+# get numbers for lst change within race categories (below and above avg)
+tract.EDA.dat %>% 
+  filter(NAMELSAD10 == "Houston, TX Urbanized Area",
+         PWHITE20 < 0.29) %>% ## avg pwhite in the city
+  dplyr::select(NAMELSAD10, HINC19, PWHITE20, LSTchange00_20, treecovPropChange00_20, treecovProp2020, LST2000mean) %>% 
+  summarize(mean(treecovProp2020), mean(LSTchange00_20), mean(LST2000mean))
+
+tract.EDA.dat %>% 
+  filter(NAMELSAD10 == "Houston, TX Urbanized Area",
+         PWHITE20 > 0.29) %>% ## avg pwhite in the city
+  dplyr::select(NAMELSAD10, HINC19, PWHITE20, LSTchange00_20, treecovPropChange00_20, treecovProp2020, LST2000mean) %>% 
+  summarize(mean(treecovProp2020), mean(LSTchange00_20), mean(LST2000mean))
+
+# get avg pwhite
+tract.EDA.dat %>% 
+  filter(NAMELSAD10 == "Houston, TX Urbanized Area") %>% 
+  dplyr::select(NAMELSAD10, HINC19, PWHITE20, LSTchange00_20, treecovPropChange00_20, treecovProp2020, LST2000mean) %>% 
+  summarize(mean(PWHITE20))
+
+
+#-----------------------------------------------------------------
+
+# bird richness x tree cover
+tract.EDA.dat %>% 
+  filter(NAMELSAD10 == "San Francisco--Oakland, CA Urbanized Area") %>% ##
+  dplyr::select(HINC19, PWHITE20, sppRichness2020AllLists, treecovProp2020) %>% 
+  ggplot(aes(treecovProp2020, sppRichness2020AllLists)) +
+  geom_point(color = "blue", alpha = 0.5)
+
+
+# get numbers for tree cover change within income categories (below and above 200% federal poverty line)
+## 52400 (200% federal poverty line for family of 4 in 2020)
+tract.EDA.dat %>% 
+  filter(NAMELSAD10 == "San Francisco--Oakland, CA Urbanized Area",
+         HINC19 < 52400) %>%
+  dplyr::select(NAMELSAD10, HINC19, PWHITE20, sppRichness2020AllLists, treecovPropChange00_20, treecovProp2020, LST2000mean) %>% 
+  summarize(mean(treecovProp2020), mean(sppRichness2020AllLists, na.rm=T), mean(LST2000mean))
+
+tract.EDA.dat %>% 
+  filter(NAMELSAD10 == "San Francisco--Oakland, CA Urbanized Area",
+         HINC19 > 52400) %>%
+  dplyr::select(NAMELSAD10, HINC19, PWHITE20, sppRichness2020AllLists, treecovPropChange00_20, treecovProp2020, LST2000mean) %>% 
+  summarize(mean(treecovProp2020), mean(sppRichness2020AllLists, na.rm=T), mean(LST2000mean))
+
+#-----------------------------------------------------------------
+
+# FMD x tree cover
+tract.EDA.dat %>% 
+  filter(NAMELSAD10 == "Omaha, NE--IA Urbanized Area") %>% ##
+  dplyr::select(HINC19, PWHITE20, MHLTH_CrudePrevWMean, treecovProp2020) %>% 
+  ggplot(aes(treecovProp2020, MHLTH_CrudePrevWMean)) +
+  geom_point(color = "purple", alpha = 0.5)
+
+# get numbers for fmd within race categories (below and above avg)
+tract.EDA.dat %>% 
+  filter(NAMELSAD10 == "Omaha, NE--IA Urbanized Area",
+         PWHITE20 < 0.67) %>%
+  dplyr::select(NAMELSAD10, HINC19, PWHITE20, MHLTH_CrudePrevWMean, treecovPropChange00_20, treecovProp2020, LST2000mean) %>% 
+  summarize(mean(treecovProp2020), mean(MHLTH_CrudePrevWMean, na.rm=T), mean(LST2000mean))
+
+tract.EDA.dat %>% 
+  filter(NAMELSAD10 == "Omaha, NE--IA Urbanized Area",
+         PWHITE20 > 0.67) %>%
+  dplyr::select(NAMELSAD10, HINC19, PWHITE20, MHLTH_CrudePrevWMean, treecovPropChange00_20, treecovProp2020, LST2000mean) %>% 
+  summarize(mean(treecovProp2020), mean(MHLTH_CrudePrevWMean, na.rm=T), mean(LST2000mean))
+
+# get avg pwhite
+tract.EDA.dat %>% 
+  filter(NAMELSAD10 == "Omaha, NE--IA Urbanized Area") %>% 
+  dplyr::select(NAMELSAD10, HINC19, PWHITE20, LSTchange00_20, treecovPropChange00_20, treecovProp2020, LST2000mean) %>% 
+  summarize(mean(PWHITE20))
+```
+
+
+
+
+# states missing with exclude cities with less than 200 tracts (57 cities) - 10 states with cites that have less than 200 tracts
+## state: biggest city
+## ID: Boise City, ID Urbanized Area
+## ME: Portland, ME Urbanized Area	
+## MT: Billings, MT Urbanized Area	
+## ND: Bismarck, ND Urbanized Area	
+## NM: Albuquerque, NM Urbanized Area	
+## SD: Sioux Falls, SD Urbanized Area	
+## VT: Burlington, VT Urbanized Area	
+## WV: Charleston, WV Urbanized Area	
+## WY: Cheyenne, WY Urbanized Area	
+## AK: Anchorage, AK Urbanized Area	
+
+
+
+# apply data filters and clean up data - nonspatial dataframe
+```{r}
+tract.EDA.dat <- tract.allurban.pop2010.df %>% 
+  group_by(NAMELSAD10) %>% 
+  mutate(num.tracts = n(), ## calc number of tracts for each urban area
+         avg.pwhite20 = mean(PWHITE20, na.rm = T),
+         avg.hinc19 = mean(HINC19, na.rm = T)) %>% ## calculate avg whiteness for each urban area
+  ungroup() %>% 
+  filter(num.tracts >= 200) %>%  ## try to be more strict to get models to run (models too big w/ just filtering 50 tracts)
+  
+  # filter out a few cities to get multiyear models work - uncomment the two lines below to make multiyear mod graphs
+  # filter(!grepl("Dayton, OH Urbanized Area", NAMELSAD10)) %>%
+  # filter(!grepl("Bridgeport--Stamford, CT--NY Urbanized Area", NAMELSAD10)) %>%
+  
+  # filter(num.tracts >= 900) %>%  ## need to be more strict to get models to run inequity change mods - had to do 900 tract min - top 10 biggest cities
+  # filter(num.tracts >= 201) %>% filter(num.tracts < 900) %>% ## run inequity mod for smaller cities
+  filter(areaM2 > 500) %>%  ## keep only tracts that are bigger than 500 m2
+  filter(POP20 > 50, ## keep only tracts with more than 50 people in either time period
+         POP00 > 50) %>% ## to focus on residential tracts
+  mutate(NAMELSAD10 = as.factor(NAMELSAD10))  ## convert urban area names to factor
+
+tract.EDA.dat2 <- tract.allurban.pop2010.df %>% 
+  group_by(NAMELSAD10) %>% 
+  mutate(num.tracts = n(), ## calc number of tracts for each urban area
+         avg.pwhite20 = mean(PWHITE20, na.rm = T),
+         avg.hinc19 = mean(HINC19, na.rm = T)) %>% ## calculate avg whiteness for each urban area
+  ungroup() %>% 
+  filter(grepl("Boise City, ID Urbanized Area", NAMELSAD10) |
+           grepl("Portland, ME Urbanized Area", NAMELSAD10) |
+           grepl("Billings, MT Urbanized Area", NAMELSAD10) |
+           grepl("Bismarck, ND Urbanized Area", NAMELSAD10) |
+           grepl("Albuquerque, NM Urbanized Area", NAMELSAD10) |
+           grepl("Sioux Falls, SD Urbanized Area", NAMELSAD10) |
+           grepl("Burlington, VT Urbanized Area", NAMELSAD10) |
+           grepl("Charleston, WV Urbanized Area", NAMELSAD10) |
+           grepl("Cheyenne, WY Urbanized Area", NAMELSAD10) |
+           grepl("Anchorage, AK Urbanized Area", NAMELSAD10))
+
+# bind to get dataset with cities from all 50 states
+tract.EDA.dat <- rbind(tract.EDA.dat, tract.EDA.dat2)
+rm(tract.EDA.dat2)
+
+# check how many urban areas
+length(
+      sort(unique(tract.EDA.dat$NAMELSAD10))
+      )
+
+# rm(tract.allurban.pop2010.df) ## remove unfiltered data to save space
+
+## get data in format to run multiple year data together
+multiyear.tract.EDA.dat <- data.frame(## add tree cover data in both years
+                                      treecovProp = c(tract.EDA.dat$treecovProp2000,
+                                                        tract.EDA.dat$treecovProp2020),
+                                      ## add tract ID
+                                      GEOID = c(tract.EDA.dat$GEOID,
+                                                        tract.EDA.dat$GEOID),
+                                      ## add proportion greenspace data
+                                      proportionGreen = c(tract.EDA.dat$proportionGreen92,
+                                                        tract.EDA.dat$proportionGreen19),
+                                      ## add income data in both years
+                                      ### using inflation adjusted to 2019
+                                      HINC = c(tract.EDA.dat$HINC00Inflat19,
+                                               tract.EDA.dat$HINC19),
+                                      ## add proportion white data
+                                      PWHITE = c(tract.EDA.dat$PWHITE00,
+                                               tract.EDA.dat$PWHITE20),
+                                      ## add population data
+                                      POPDEN = c(tract.EDA.dat$POPDEN00KM2,
+                                              tract.EDA.dat$POPDEN20KM2),
+                                      ## add urban area name
+                                      NAMELSAD10 = c(tract.EDA.dat$NAMELSAD10,
+                                                     tract.EDA.dat$NAMELSAD10),
+                                      LST = c(tract.EDA.dat$LST2000mean,
+                                              tract.EDA.dat$LST2020mean),
+                                      ## add column to denote years as categorical variable
+                                      year = as.factor(c(rep(2000, length(tract.EDA.dat$treecovProp2000)),
+                                               rep(2020, length(tract.EDA.dat$treecovProp2000)))))
+
+# rm(tract.EDA.dat) ## remove unfiltered data to save space
+```
+
+# apply data filters and clean up data - spatial dataframe
+```{r}
+tract.EDA.dat.sp <- tract.allurban.pop2010 %>% 
+  group_by(NAMELSAD10) %>% 
+  mutate(num.tracts = n(), ## calc number of tracts for each urban area
+         avg.pwhite20 = mean(PWHITE20, na.rm = T),
+         avg.hinc19 = mean(HINC19, na.rm = T)) %>% ## calculate avg whiteness for each urban area
+  ungroup() %>% 
+  # filter(num.tracts >= 50) %>%  ## only keep urban areas with at least 50 tracts
+  filter(num.tracts >= 200) %>%  ## try to be more strict to get models to run (models too big w/ just filtering 50 tracts)
+  
+  # filter out a few cities to get multiyear models work - uncomment the two lines below to make multiyear mod graphs
+  # filter(!grepl("Dayton, OH Urbanized Area", NAMELSAD10)) %>%
+  # filter(!grepl("Bridgeport--Stamford, CT--NY Urbanized Area", NAMELSAD10)) %>%
+  
+  # filter(num.tracts >= 900) %>%  ## need to be more strict to get models to run inequity change mods - had to do 900 tract min - top 10 biggest cities
+  # filter(num.tracts >= 201) %>% filter(num.tracts < 900) %>% ## run inequity mod for smaller cities
+  filter(areaM2 > 500) %>%  ## keep only tracts that are bigger than 500 m2
+  filter(POP20 > 50, ## keep only tracts with more than 50 people in either time period
+         POP00 > 50) %>% ## to focus on residential tracts
+  mutate(NAMELSAD10 = as.factor(NAMELSAD10)) ## convert urban area names to factor
+
+tract.EDA.dat.sp2 <- tract.allurban.pop2010 %>% 
+  group_by(NAMELSAD10) %>% 
+  mutate(num.tracts = n(), ## calc number of tracts for each urban area
+         avg.pwhite20 = mean(PWHITE20, na.rm = T),
+         avg.hinc19 = mean(HINC19, na.rm = T)) %>% ## calculate avg whiteness for each urban area
+  ungroup() %>% 
+  filter(grepl("Boise City, ID Urbanized Area", NAMELSAD10) |
+           grepl("Portland, ME Urbanized Area", NAMELSAD10) |
+           grepl("Billings, MT Urbanized Area", NAMELSAD10) |
+           grepl("Bismarck, ND Urbanized Area", NAMELSAD10) |
+           grepl("Albuquerque, NM Urbanized Area", NAMELSAD10) |
+           grepl("Sioux Falls, SD Urbanized Area", NAMELSAD10) |
+           grepl("Burlington, VT Urbanized Area", NAMELSAD10) |
+           grepl("Charleston, WV Urbanized Area", NAMELSAD10) |
+           grepl("Cheyenne, WY Urbanized Area", NAMELSAD10) |
+           grepl("Anchorage, AK Urbanized Area", NAMELSAD10))
+
+# bind to get dataset with cities from all 50 states
+tract.EDA.dat.sp <- rbind(tract.EDA.dat.sp, tract.EDA.dat.sp2)
+rm(tract.EDA.dat.sp2)
+
+
+
+# rm(tract.allurban.pop2010) ## remove unfiltered data to save space
+
+## get data in format to run multiple year data together - 
+
+### get 2000 data
+multiyear.tract.EDA.dat.sp <- tract.EDA.dat.sp %>% 
+  dplyr::select(treecovProp2000, HINC00Inflat19, PWHITE00, 
+                LST2000mean, POPDEN00KM2, NAMELSAD10, GEOID) %>% 
+  mutate(year = 2000) %>% 
+  ## rename cols to generic non-year associated
+  rename(treecovProp=treecovProp2000, 
+         HINC=HINC00Inflat19, 
+         PWHITE=PWHITE00, 
+         LST=LST2000mean, 
+         POPDEN=POPDEN00KM2)
+
+### get 2020 data
+multiyear.tract.EDA.dat.sp2020 <- tract.EDA.dat.sp %>% 
+  dplyr::select(treecovProp2020, HINC19, PWHITE20, 
+                LST2020mean, POPDEN20KM2, NAMELSAD10, GEOID) %>% 
+  mutate(year = 2020) %>% 
+  ## rename cols to generic non-year associated
+  rename(treecovProp=treecovProp2020, 
+         HINC=HINC19, 
+         PWHITE=PWHITE20, 
+         LST=LST2020mean, 
+         POPDEN=POPDEN20KM2)
+
+### bind 2020 data to 2000 data
+multiyear.tract.EDA.dat.sp <- rbind(multiyear.tract.EDA.dat.sp, multiyear.tract.EDA.dat.sp2020)
+
+### remove uneccessary dfs to save space
+rm(multiyear.tract.EDA.dat.sp2020)
+# rm(tract.EDA.dat.sp) ## remove unfiltered data to save space
+```
+
+
+# get map of cities (get centroids for points at each city)
+```{r}
+# summarize to get one tract per city
+tract.EDA.dat.sp.cities <- tract.EDA.dat.sp %>% 
+  group_by(NAMELSAD10) %>% 
+  summarize(mean(treecovPropChange00_20, na.rm=T))
+
+# get centroid of tract for each city
+tract.EDA.dat.sp.cities.centroids <- tract.EDA.dat.sp.cities %>% 
+  st_centroid()
+
+# plot to check
+tract.EDA.dat.sp.cities.centroids %>% 
+  ggplot() +
+  geom_sf()
+
+# get coordinates from centroids as dataframe
+tract.EDA.dat.sp.cities.xy <- cbind(data.frame(tract.EDA.dat.sp.cities.centroids[,1]), ## bind df column with city name
+      data.frame(st_coordinates(tract.EDA.dat.sp.cities.centroids))) ## get coords from each centroid
+
+# save as csv
+write.csv(tract.EDA.dat.sp.cities.xy, "data/cities.67.xy.csv")
+```
+
+# get csv with number of tracts per city for each of 67 cities included
+```{r}
+cities.num.tracts <- tract.EDA.dat %>% 
+  group_by(NAMELSAD10) %>% 
+  summarize(num.tracts = n())
+
+write.csv(cities.num.tracts, "data/cities67.num.tracts.csv")
+```
+
+# check for spatial autocorrelation - original df measures
+## all measures spatially autocorrelated (including fmd and spp richness)
+```{r}
+# set up to calculate Moran's I
+# source: https://mgimond.github.io/simple_moransI_example/
+
+# define neighboring polygons
+## produces for each polygon a list of all neighboring polygons
+### need this bc edges cross
+sf_use_s2(FALSE)
+
+nb.changemods <- poly2nb(tract.EDA.dat.sp, queen=TRUE) ## function to get neighbors
+
+# assign weights to neighbors - assigning equal weights
+lw.changemods <- nb2listw(nb.changemods, style="W", zero.policy=TRUE)
+
+#######################################################################
+
+# run Moran's I hypothesis test - proportion tree cover change
+## I = 0.80196, p = 0.001
+mc.mitest <- moran.mc(tract.EDA.dat.sp$treecovPropChange00_20, 
+         lw.changemods, nsim=999, alternative="greater",
+         na.action = na.omit)
+mc.mitest
+
+# run Moran's I hypothesis test - proportion green space change
+## I = 0.66389, p = 0.001
+mc.mitest <- moran.mc(tract.EDA.dat.sp$propGreenChange9219, 
+         lw.changemods, nsim=999, alternative="greater",
+         na.action = na.omit)
+mc.mitest
+
+# run Moran's I hypothesis test - LST change
+## I = 0.8592, p = 0.001
+mc.mitest <- moran.mc(tract.EDA.dat.sp$LSTchange00_20, 
+         lw.changemods, nsim=999, alternative="greater",
+         na.action = na.omit)
+mc.mitest
+```
+
+
+# check for spatial autocorrelation - per tract/year measures
+## all measures spatially autocorrelated 
+```{r}
+# set up to calculate Moran's I
+# source: https://mgimond.github.io/simple_moransI_example/
+
+# define neighboring polygons
+## produces for each polygon a list of all neighboring polygons
+### need this bc edges cross
+sf_use_s2(FALSE)
+
+## use individual year spatial df then double it and change numbers to 
+## account for two rows per tracts
+nb <- poly2nb(tract.EDA.dat.sp, queen=TRUE) ## function to get neighbors
+
+### intialize list to store values
+nb2 <- nb
+
+### get second set of neighbors
+for (i in 1:length(nb)) {
+  print(i) ## print to see progress
+  
+  # add length of df to each value to get second set of neighbors
+  nb2[[length(nb2)+1]] <- nb[[i]]+length(nb)
+}
+
+### save neighbors list
+write_rds(nb2, "data/neighborsPerTract.rds")
+
+# assign weights to neighbors - assigning equal weights
+lw <- nb2listw(nb2, style="W", zero.policy=TRUE)
+
+#######################################################################
+
+# run Moran's I hypothesis test - LST
+## I = 0.92658, p = 0.001
+mc.mitest <- moran.mc(multiyear.tract.EDA.dat.sp$LST, 
+         lw, nsim=999, alternative="greater",
+         na.action = na.omit)
+mc.mitest
+
+# run Moran's I hypothesis test - treecovProp
+## I = 0.86894, p = 0.001
+mc.mitest <- moran.mc(multiyear.tract.EDA.dat.sp$treecovProp, 
+         lw, nsim=999, alternative="greater",
+         na.action = na.omit)
+mc.mitest
+
+# run Moran's I hypothesis test - proportionGreen
+## I = 0.74602, p = 0.001
+mc.mitest <- moran.mc(multiyear.tract.EDA.dat.sp$proportionGreen, 
+         lw, nsim=999, alternative="greater",
+         na.action = na.omit)
+mc.mitest
+```
+
+
+# try spatial lag and spatial error mods with proportion tree cover change
+## spatial error mod eliminates spatial autocorrelation, spatial lag mod doesn't
+```{r}
+# set up to rn spatial models and calc Moran's I
+# define neighboring polygons
+## produces for each polygon a list of all neighboring polygons
+### need this bc edges cross
+sf_use_s2(FALSE)
+
+# remove income NAs for moran.mc function to work on income mod residuals
+tract.EDA.dat.sp <- tract.EDA.dat.sp %>% 
+  filter(!is.na(HINC19))
+
+nb.changemods <- poly2nb(tract.EDA.dat.sp, queen=TRUE) ## function to get neighbors
+
+# assign weights to neighbors - assigning equal weights
+lw.changemods <- nb2listw(nb.changemods, style="W", zero.policy=TRUE)
+
+# calc Moran's I in intial data
+## I = 0.81464, p = 0.001
+# moran.mc(tract.EDA.dat.sp$treecovPropChange00_20, 
+#          lw.changemods, nsim=999, alternative="greater",
+#          na.action = na.omit)
+
+## remove unnecessary spatial objects to save space
+rm(tract.EDA.dat.sp)
+rm(nb.changemods)
+
+###########################################################
+
+# try spatial lag model on subset of data
+
+## STILL SPATIAL AUTOCORRELATION AFTER RUNNING MODEL
+
+# run the spatial lag model
+treecov.wh.lag <- lagsarlm(formula = treecovPropChange00_20 ~ PWHITE20, 
+                           data = tract.EDA.dat[5000:5500,], lw.changemods.test, zero.policy = T)
+summary(treecov.wh.lag)
+
+# calc Moran's I on model residuals
+## I = 0.091222, p = 0.001
+moran.mc(resid(treecov.wh.lag), 
+         lw.changemods.test, nsim=999, alternative="greater",
+         na.action = na.omit)
+
+###########################################################
+
+# try spatial error model on subset of data
+
+## NO MORE SPATIAL AUTOCORRELATION AFTER RUNNING MODEL
+
+# run the spatial error model
+treecov.wh.sperr <- errorsarlm(formula = treecovPropChange00_20 ~ PWHITE20, 
+                           data = tract.EDA.dat[5000:5500,], lw.changemods.test, zero.policy = T)
+summary(treecov.wh.sperr)
+
+# calc Moran's I on model residuals
+## I = 0.0031832, p = 0.445
+moran.mc(resid(treecov.wh.sperr), 
+         lw.changemods.test, nsim=999, alternative="greater",
+         na.action = na.omit)
+```
+
+
+# try spatial error mods with inequity change mods
+## no more spatial autocorrelation in residuals - all good
+```{r}
+# work with just Omaha data
+omaha.tract.multiyear.EDA.dat <- multiyear.tract.EDA.dat %>% 
+  filter(grepl("Omaha", NAMELSAD10)) %>% 
+  filter(!is.na(HINC)) %>% 
+  filter(!is.na(treecovProp))
+
+omaha.multiyeartract.EDA.dat.sp <- multiyear.tract.EDA.dat.sp %>% 
+  filter(grepl("Omaha", NAMELSAD10)) %>% 
+  filter(!is.na(HINC)) %>% 
+  filter(!is.na(treecovProp))
+
+# omaha.tract.multiyear.EDA.dat <- multiyear.tract.EDA.dat %>% 
+#   filter(grepl("San Francisco", NAMELSAD10)) %>% 
+#   filter(!is.na(HINC)) %>% 
+#   filter(!is.na(treecovProp))
+# 
+# omaha.multiyeartract.EDA.dat.sp <- multiyear.tract.EDA.dat.sp %>% 
+#   filter(grepl("San Francisco", NAMELSAD10)) %>% 
+#   filter(!is.na(HINC)) %>% 
+#   filter(!is.na(treecovProp))
+
+# set up to rn spatial models and calc Moran's I
+# define neighboring polygons
+## produces for each polygon a list of all neighboring polygons
+### need this bc edges cross
+sf_use_s2(FALSE)
+
+nb.changemods <- poly2nb(omaha.multiyeartract.EDA.dat.sp, queen=TRUE) ## function to get neighbors
+
+# check neighbors
+## exact same tract considered as "neighbor" to capture correlation structure
+# nb.changemods[1]
+# nb.changemods[220]
+# 
+# nb.changemods[2]
+# nb.changemods[221]
+
+# assign weights to neighbors - assigning equal weights
+lw.changemods <- nb2listw(nb.changemods, style="W", zero.policy=TRUE)
+
+## get scaled variables
+omaha.tract.multiyear.EDA.dat$treecovProp_scaled <- scale(omaha.tract.multiyear.EDA.dat$treecovProp, 
+                                                    center = T, scale = T)
+omaha.tract.multiyear.EDA.dat$PWHITE_scaled <- scale(omaha.tract.multiyear.EDA.dat$PWHITE, 
+                                               center = T, scale = T)
+omaha.tract.multiyear.EDA.dat$HINC_scaled <- scale(omaha.tract.multiyear.EDA.dat$HINC, 
+                                             center = T, scale = T)
+omaha.tract.multiyear.EDA.dat$POPDEN_scaled <- scale(omaha.tract.multiyear.EDA.dat$POPDEN, 
+                                             center = T, scale = T)
+
+#######################################################
+
+# run the spatial error model - treecovchange ~ income + whiteness
+## 9.1 GB memory needed for filter with min 200 tracts per urban area - 57 urban areas
+## 
+treecov.multiyear.whinc.ua.sperr <- errorsarlm(formula = treecovProp ~
+                                      HINC*year + PWHITE*year, #+ NAMELSAD10, 
+                           data = omaha.tract.multiyear.EDA.dat, lw.changemods, zero.policy = T)
+# treecov.multiyear.whinc.ua.sperr <- readRDS("C:/Users/User/Desktop/GreenInequityLocalDisk/models/spatialErrorMods/treecov.multiyear.whinc.ua.sperr.rds") ## read in model
+summary(treecov.multiyear.whinc.ua.sperr)
+
+# save mod
+write_rds(treecov.multiyear.whinc.ua.sperr, "C:/Users/User/Desktop/GreenInequityLocalDisk/models/spatialErrorMods/treecov.multiyear.whinc.ua.sperr.rds") ## save to local disk first to be safe
+
+# calc Moran's I on model residuals - all good
+## I = 0.0014725, p = 0.399
+moran.mc(resid(treecov.multiyear.whinc.ua.sperr), 
+         lw.changemods, nsim=999, alternative="greater",
+         na.action = na.omit)
+```
+
+
+
+# 1. treecov change spatial error mods
+```{r}
+# set up to rn spatial models and calc Moran's I
+# define neighboring polygons
+## produces for each polygon a list of all neighboring polygons
+### need this bc edges cross
+sf_use_s2(FALSE)
+
+# remove income NAs for moran.mc function to work on income mod residuals
+tract.EDA.dat.sp <- tract.EDA.dat.sp %>% 
+  filter(!is.na(HINC19)) %>% 
+  filter(!is.na(treecovPropChange00_20))
+
+tract.EDA.dat <- tract.EDA.dat %>% 
+  filter(!is.na(HINC19)) %>% 
+  filter(!is.na(treecovPropChange00_20))
+
+nb.changemods <- poly2nb(tract.EDA.dat.sp, queen=TRUE) ## function to get neighbors
+
+# assign weights to neighbors - assigning equal weights
+lw.changemods <- nb2listw(nb.changemods, style="W", zero.policy=TRUE)
+
+# calc Moran's I in intial data
+## I = 0.81464, p = 0.001
+# moran.mc(tract.EDA.dat.sp$treecovPropChange00_20, 
+#          lw.changemods, nsim=999, alternative="greater",
+#          na.action = na.omit)
+
+## remove unnecessary spatial objects to save space
+rm(tract.EDA.dat.sp)
+rm(nb.changemods)
+
+## get scaled variables
+tract.EDA.dat$HINC19_scaled <- scale(tract.EDA.dat$HINC19, 
+                        center = T, scale = T)
+tract.EDA.dat$HINC19Impute_scaled <- scale(tract.EDA.dat$HINC19Impute, 
+                        center = T, scale = T)
+tract.EDA.dat$PWHITE20_scaled <- scale(tract.EDA.dat$PWHITE20, 
+                        center = T, scale = T)
+tract.EDA.dat$treecovProp2020_scaled <- scale(tract.EDA.dat$treecovProp2020, 
+                        center = T, scale = T)
+tract.EDA.dat$treecovPropChange00_20_scaled <- scale(tract.EDA.dat$treecovPropChange00_20, 
+                        center = T, scale = T)
+tract.EDA.dat$numChecklists2020AllLists_scaled <- scale(tract.EDA.dat$numChecklists2020AllLists, 
+                        center = T, scale = T)
+tract.EDA.dat$sppRichness2020AllLists_scaled <- scale(tract.EDA.dat$sppRichness2020AllLists, 
+                        center = T, scale = T)
+tract.EDA.dat$areaM2_scaled <- scale(tract.EDA.dat$areaM2, 
+                        center = T, scale = T)
+tract.EDA.dat$POPDEN20KM2_scaled <- scale(tract.EDA.dat$POPDEN20KM2, 
+                        center = T, scale = T)
+tract.EDA.dat$MHLTH_CrudePrevWMean_scaled <- scale(tract.EDA.dat$MHLTH_CrudePrevWMean, 
+                        center = T, scale = T)
+tract.EDA.dat$LSTchange00_20_scaled <- scale(tract.EDA.dat$LSTchange00_20, 
+                        center = T, scale = T)
+tract.EDA.dat$LST2000mean_scaled <- scale(tract.EDA.dat$LST2000mean, 
+                        center = T, scale = T)
+
+###########################################################
+
+# # run the spatial error model - treecovchange ~ pwhite
+# ## 15.7 GB memory needed for filter with min 50 tracts per urban area - 179 urban areas
+# ## 9.1 GB memory needed for filter with min 200 tracts per urban area - 57 urban areas
+# ## took ~ 2 days to run
+# ## higher tree cover increase with more whiteness
+# treecov.wh.sperr <- errorsarlm(formula = treecovPropChange00_20 ~ PWHITE20, 
+#                            data = tract.EDA.dat, lw.changemods, zero.policy = T)
+# treecov.wh.sperr <- readRDS("models/spatialErrorMods/treecov.wh.sperr.rds") ## read in model
+# summary(treecov.wh.sperr)
+# 
+# # save mod
+# # write_rds(treecov.wh.sperr, "models/spatialErrorMods/treecov.wh.sperr.rds")
+# 
+# # calc Moran's I on model residuals - NO MORE SPATIAL AUTOCORRELATION
+# ## I = -0.075064, p = 0.999
+# moran.mc(resid(treecov.wh.sperr), 
+#          lw.changemods, nsim=999, alternative="greater",
+#          na.action = na.omit)
+# 
+# #------------------------------------------------------
+# 
+# # run the spatial error model - treecovchange ~ income
+# ## 9.1 GB memory needed for filter with min 200 tracts per urban area - 57 urban areas
+# ## 
+# treecov.inc.sperr <- errorsarlm(formula = treecovPropChange00_20 ~ HINC19sc, 
+#                            data = tract.EDA.dat, lw.changemods, zero.policy = T)
+# # treecov.inc.sperr <- readRDS("models/spatialErrorMods/treecov.inc.sperr.rds") ## read in model
+# summary(treecov.inc.sperr)
+# 
+# # save mod
+# write_rds(treecov.inc.sperr, "C:/Users/User/Desktop/GreenInequityLocalDisk/models/spatialErrorMods/treecov.inc.sperr.rds") ## save to local disk first to be safe
+# 
+# # calc Moran's I on model residuals - 
+# ## I = , p = 
+# moran.mc(resid(treecov.inc.sperr), 
+#          lw.changemods, nsim=999, alternative="greater",
+#          na.action = na.omit)
+# 
+# #------------------------------------------------------
+# 
+# # run the spatial error model - treecovchange ~ income + whiteness
+# ## 9.1 GB memory needed for filter with min 200 tracts per urban area - 57 urban areas
+# ## 
+# treecov.whinc.sperr <- errorsarlm(formula = treecovPropChange00_20 ~ PWHITE20 + HINC19sc, 
+#                            data = tract.EDA.dat, lw.changemods, zero.policy = T)
+# # treecov.inc.sperr <- readRDS("C:/Users/User/Desktop/GreenInequityLocalDisk/models/spatialErrorMods/treecov.whinc.sperr.rds") ## read in model
+# summary(treecov.whinc.sperr)
+# 
+# # save mod
+# write_rds(treecov.whinc.sperr, "C:/Users/User/Desktop/GreenInequityLocalDisk/models/spatialErrorMods/treecov.whinc.sperr.rds") ## save to local disk first to be safe
+# 
+# # calc Moran's I on model residuals - 
+# ## I = -0.079771, p = 0.999
+# moran.mc(resid(treecov.whinc.sperr), 
+#          lw.changemods, nsim=999, alternative="greater",
+#          na.action = na.omit)
+# 
+# #------------------------------------------------------
+# 
+# # run the spatial error model - treecovchange ~ income + whiteness
+# ## 9.1 GB memory needed for filter with min 200 tracts per urban area - 57 urban areas
+# ## 
+# treecov.whinc.ua.sperr <- errorsarlm(formula = treecovPropChange00_20_scaled ~ PWHITE20_scaled + 
+#                                       HINC19_scaled + NAMELSAD10, 
+#                            data = tract.EDA.dat, lw.changemods, zero.policy = T)
+# # treecov.whinc.ua.sperr <- readRDS("C:/Users/User/Desktop/GreenInequityLocalDisk/models/spatialErrorMods/treecov.whinc.ua.sperr.rds") ## read in model
+# summary(treecov.whinc.ua.sperr)
+# 
+# # save mod
+# write_rds(treecov.whinc.ua.sperr, "C:/Users/User/Desktop/GreenInequityLocalDisk/models/spatialErrorMods/treecov.whinc.ua.sperr.rds") ## save to local disk first to be safe
+# 
+# # calc Moran's I on model residuals - 
+# ## I = -, p = 
+# moran.mc(resid(treecov.whinc.ua.sperr), 
+#          lw.changemods, nsim=999, alternative="greater",
+#          na.action = na.omit)
+
+#------------------------------------------------------
+
+# run the spatial error model - treecovchange ~ income + whiteness + pop density
+## 9.1 GB memory needed for filter with min 200 tracts per urban area - 57 urban areas
+## 
+treecov.whinc.ua.pop.sperr <- errorsarlm(formula = treecovPropChange00_20_scaled ~ PWHITE20_scaled + 
+                                      HINC19_scaled + POPDEN20KM2_scaled + NAMELSAD10, 
+                           data = tract.EDA.dat, lw.changemods, zero.policy = T)
+treecov.whinc.ua.pop.sperr <- readRDS("C:/Users/User/Desktop/GreenInequityLocalDisk/models/spatialErrorMods/treecov.whinc.ua.pop.sperr.67cities.rds") ## read in model
+summary(treecov.whinc.ua.pop.sperr)
+
+# save mod (done)
+# write_rds(treecov.whinc.ua.pop.sperr, "C:/Users/User/Desktop/GreenInequityLocalDisk/models/spatialErrorMods/treecov.whinc.ua.pop.sperr.rds") ## save to local disk first to be safe
+
+# calc Moran's I on model residuals - 
+## I = -, p = 
+moran.mc(resid(treecov.whinc.ua.pop.sperr), 
+         lw.changemods, nsim=999, alternative="greater",
+         na.action = na.omit)
+```
+
+# check residuals
+```{r}
+tract.EDA.dat$treecovchange_resid <- resid(treecov.whinc.ua.pop.sperr)
+
+# tract.EDA.dat %>% 
+#   group_by(NAMELSAD10) %>% 
+#   summarize(sum_treecovchange_resid = sum(treecovchange_resid)) %>% 
+#   arrange(sum_treecovchange_resid)
+
+# PWHITE20 + HINC19 + POPDEN20KM2 + NAMELSAD10
+
+tract.EDA.dat %>% 
+  ggplot(aes(PWHITE20, treecovchange_resid)) +
+  geom_point(alpha = 0.2)
+
+tract.EDA.dat %>% 
+  ggplot(aes(treecovchange_resid)) +
+  geom_histogram()
+```
+
+
+# 1. plot final treecov change spatial error mod (effect of income)
+```{r}
+# read in model
+# treecov.whinc.ua.pop.sperr <- readRDS("C:/Users/User/Desktop/GreenInequityLocalDisk/models/spatialErrorMods/treecov.whinc.ua.pop.sperr.67cities.rds") 
+
+# treecovPropChange00_20_scaled ~ PWHITE20_scaled + 
+#     HINC19_scaled + POPDEN20KM2_scaled + NAMELSAD10
+
+# plot marginal effect of income
+
+## generate range of income values to use for model predictions
+HINC <- range(na.omit(tract.EDA.dat$HINC19_scaled)) ## c(-2, 2) # def range of predictor in standard scale
+HINC <- seq(from = HINC[1],to = HINC[2], length.out = 200) ## dummy temp evenly spread across range
+
+## create dataframe with other variables in model - full range of var of interest for each city
+### set up dataframe for first city
+data=data.frame(HINC19_scaled = HINC, ## set vals for vars of interest
+                 ## set values for other variables
+                 PWHITE20_scaled = rep(mean(tract.EDA.dat$PWHITE20_scaled, na.rm = T), length(HINC)),
+                 POPDEN20KM2_scaled = rep(mean(tract.EDA.dat$POPDEN20KM2_scaled, na.rm = T), length(HINC)),
+                 NAMELSAD10 = rep(unique(tract.EDA.dat$NAMELSAD10)[1], length(HINC)),
+                 treecovPropChange00_20_scaled = rep(mean(tract.EDA.dat$treecovPropChange00_20_scaled, 
+                                                          na.rm = T), length(HINC))) ## set up grid of values
+### append dataframes for the rest of the cities
+for (i in 2:length(unique(tract.EDA.dat$NAMELSAD10))) {
+  data <- rbind(data,
+                data.frame(HINC19_scaled = HINC, ## set vals for vars of interest
+                 ## set values for other variables
+                 PWHITE20_scaled = rep(mean(tract.EDA.dat$PWHITE20_scaled, na.rm = T), length(HINC)),
+                 POPDEN20KM2_scaled = rep(mean(tract.EDA.dat$POPDEN20KM2_scaled, na.rm = T), length(HINC)),
+                 NAMELSAD10 = rep(unique(tract.EDA.dat$NAMELSAD10)[i], length(HINC)),
+                 treecovPropChange00_20_scaled = rep(mean(tract.EDA.dat$treecovPropChange00_20_scaled, 
+                                                          na.rm = T), length(HINC)))) ## set up grid of values
+}
+
+# for some reason code above results in NAMELSAD10 with 57 levels even though 
+# only 56 values - convert to character from factor to fix this
+# unique(tract.EDA.dat$NAMELSAD10)
+# unique(data$NAMELSAD10)
+data$NAMELSAD10 <- as.character(data$NAMELSAD10)
+
+# get model predictions for all cities
+pred.all <- predict(treecov.whinc.ua.pop.sperr, newdata = data, lw = lw.changemods, pred.type = "TS")
+
+# join model predictions to data used to generate predictions
+data$pred <- pred.all[,1]
+
+# unscale variables
+data$HINC19 <- data$HINC19_scaled*sd(tract.EDA.dat$HINC19)+mean(tract.EDA.dat$HINC19, na.rm = T)
+data$treecovPropChange00_20 <- data$pred
+
+### calculate CI 
+se = 0.00034032 ## using estimate standard error from income covariate
+data$plow <- (data$pred-2*sqrt(se)) ## calc lower CI
+data$phigh <- (data$pred +2*sqrt(se)) ## calc upper CI
+
+
+# calculate effect size
+## 0.002631583 for every $10,000 change
+(data$treecovPropChange00_20[200]-data$treecovPropChange00_20[1])/ # tree cover change difference
+  ((data$HINC19[200]-data$HINC19[1])/10000) # income difference
+
+# # set up tracts data to differentiate example city datapoints from the rest
+# tract.EDA.dat <- tract.EDA.dat %>% 
+#   mutate(exampleCity = ifelse(NAMELSAD10 == "New York--Newark, NY--NJ--CT Urbanized Area", "New York City", "All other cities"))
+
+# plot raw data with side plots on model output
+## model output plotting avg across all cities
+treecov.whinc.ua.pop.sperr.plot <-
+  data %>%
+  # filter(NAMELSAD10 == "Omaha, NE--IA Urbanized Area") %>% 
+  group_by(HINC19) %>% 
+  summarize(treecovPropChange00_20 = mean(treecovPropChange00_20),
+            plow = mean(plow),
+            phigh = mean(phigh)) %>% ## get avg numbers across all cities
+  ggplot(aes(HINC19, (treecovPropChange00_20*100))) + 
+  
+  ## plot raw data with example city standing out in different color
+  geom_point(data = tract.EDA.dat, 
+             aes(HINC19, treecovPropChange00_20*100), color = "grey", alpha = 0.1) + 
+  #                color = exampleCity,
+  #                alpha = exampleCity,
+  #                shape = exampleCity)) +
+  # scale_color_manual(values = c("grey", "#537e72")) +
+  # scale_alpha_manual(values = c(0.1, 0.3)) +
+  # scale_shape_manual(values = c(0, 1)) +
+  
+  # plot model predictions
+  geom_line(size = 1, color = "#014421") + # overlay line
+  geom_ribbon(aes(ymin = ((plow*100)), ymax = ((phigh*100))), 
+              linetype = 2, 
+              alpha = .3, 
+              fill = "#014421") + # plot CI
+  ylab("Percent tree cover change (2000-2020)") +
+  xlab("Median household income (USD)") +
+  ylim(-10, 30) +
+  
+  scale_x_continuous(labels = scales::comma) +
+  
+  theme(text = element_text(size = 20, family="Tahoma"), 
+        # axis.text.x = element_text(size =25, colour = "black"),
+        # axis.text.y = element_text(size = 23, colour = "black"), 
+        axis.title.x = element_text(size = 22,
+                                    ## increase margin btwn axis title and text
+                                    margin = margin(t = 6, r = 0, b = 0, l = 0)),
+        axis.title.y = element_text(size = 22, 
+                                    ## increase margin btwn axis title and text
+                                    margin = margin(t = 0, r = 5, b = 0, l = 0)),
+        legend.position = "none",
+        legend.title = element_text(size = 14),
+        #panel.border = element_rect(colour = "black", fill=NA, size = 1.1),
+        #legend.box.background = element_rect(colour = "black", size = 1)
+        legend.background = element_blank())
+
+# get side density plots
+treecov.whinc.ua.pop.sperr.plot <- ggMarginal(treecov.whinc.ua.pop.sperr.plot, type = "density", 
+           size = 9, ## change size of side density plots
+           fill = "#014421",
+           )
+
+treecov.whinc.ua.pop.sperr.plot
+ggsave("manuscript/figures/treecov.whinc.ua.pop.sperr.inc.tif", treecov.whinc.ua.pop.sperr.plot, width = 7, height = 7)
+```
+
+
+# 1. plot final treecov change spatial error mod (effect of whiteness)
+```{r}
+# -----------------------------------------------------------------
+
+# plot marginal effect of whiteness
+
+## generate range of income values to use for model predictions
+PWHITE <- range(na.omit(tract.EDA.dat$PWHITE20_scaled)) ## c(-2, 2) # def range of predictor in standard scale
+PWHITE <- seq(from = PWHITE[1],to = PWHITE[2], length.out = 200) ## dummy temp evenly spread across range
+
+## create dataframe with other variables in model - full range of var of interest for each city
+### set up dataframe for first city
+data=data.frame(PWHITE20_scaled = PWHITE, ## set vals for vars of interest
+                 ## set values for other variables
+                 HINC19_scaled = rep(mean(tract.EDA.dat$HINC19_scaled, na.rm = T), length(PWHITE)),
+                 POPDEN20KM2_scaled = rep(mean(tract.EDA.dat$POPDEN20KM2_scaled, na.rm = T), length(PWHITE)),
+                 NAMELSAD10 = rep(unique(tract.EDA.dat$NAMELSAD10)[1], length(PWHITE)),
+                 treecovPropChange00_20_scaled = rep(mean(tract.EDA.dat$treecovPropChange00_20_scaled, 
+                                                          na.rm = T), length(PWHITE))) ## set up grid of values
+### append dataframes for the rest of the cities
+for (i in 2:length(unique(tract.EDA.dat$NAMELSAD10))) {
+  data <- rbind(data,
+                data.frame(PWHITE20_scaled = PWHITE, ## set vals for vars of interest
+                 ## set values for other variables
+                 HINC19_scaled = rep(mean(tract.EDA.dat$HINC19_scaled, na.rm = T), length(PWHITE)),
+                 POPDEN20KM2_scaled = rep(mean(tract.EDA.dat$POPDEN20KM2_scaled, na.rm = T), length(PWHITE)),
+                 NAMELSAD10 = rep(unique(tract.EDA.dat$NAMELSAD10)[i], length(PWHITE)),
+                 treecovPropChange00_20_scaled = rep(mean(tract.EDA.dat$treecovPropChange00_20_scaled, 
+                                                          na.rm = T), length(PWHITE)))) ## set up grid of values
+}
+
+# get model predictions for all cities
+pred.all <- predict(treecov.whinc.ua.pop.sperr, newdata = data, lw = lw.changemods, pred.type = "TS")
+
+# join model predictions to data used to generate predictions
+data$pred <- pred.all[,1]
+
+# unscale variables
+data$PWHITE20 <- data$PWHITE20_scaled*sd(tract.EDA.dat$PWHITE20)+mean(tract.EDA.dat$PWHITE20, na.rm = T)
+data$treecovPropChange00_20 <- data$pred
+
+### calculate CI 
+se = 0.00050532 ## using estimate standard error from income covariate
+data$plow <- (data$pred-(2*sqrt(se)))
+data$phigh <- (data$pred+(2*sqrt(se))) ## calc upper CI
+
+
+# unscale variables
+data$HINC19 <- data$HINC19_scaled*sd(tract.EDA.dat$HINC19)+mean(tract.EDA.dat$HINC19, na.rm = T)
+data$treecovPropChange00_20 <- data$pred
+
+### calculate CI 
+se = 0.00034032 ## using estimate standard error from income covariate
+data$plow <- (data$pred-2*sqrt(se)) ## calc lower CI
+data$phigh <- (data$pred +2*sqrt(se)) ## calc upper CI
+
+
+
+# calculate effect size
+## 0.02295676 for every 100% change
+(data$treecovPropChange00_20[200]-data$treecovPropChange00_20[1])/ # tree cover change difference
+  (data$PWHITE20[200]-data$PWHITE20[1]) # income difference
+
+# # set up tracts data to differentiate example city datapoints from the rest
+# tract.EDA.dat <- tract.EDA.dat %>% 
+#   mutate(exampleCity = ifelse(NAMELSAD10 == "New York--Newark, NY--NJ--CT Urbanized Area", "New York City", "All other cities"))
+
+## create plot - plotting avg across all cities
+treecov.whinc.ua.pop.sperr.plot <-
+  data %>%
+  # filter(NAMELSAD10 == "Omaha, NE--IA Urbanized Area") %>%
+  group_by(PWHITE20) %>%
+  summarize(treecovPropChange00_20 = mean(treecovPropChange00_20),
+            plow = mean(plow),
+            phigh = mean(phigh)) %>% ## get avg numbers across all cities
+  ggplot(aes((PWHITE20*100), (treecovPropChange00_20*100))) + ## plot raw data
+    
+  ## plot raw data with example city standing out in different color
+  geom_point(data = tract.EDA.dat, 
+             aes(PWHITE20*100, treecovPropChange00_20*100), color = "grey", alpha = 0.1) + 
+  #                color = exampleCity,
+  #                alpha = exampleCity,
+  #                shape = exampleCity)) +
+  # scale_color_manual(values = c("grey", "#537e72")) +
+  # scale_alpha_manual(values = c(0.1, 0.3)) +
+  # scale_shape_manual(values = c(0, 1)) +  
+    
+  # plot model predictions
+  geom_line(size = 1, color = "#014421") + # overlay line
+  geom_ribbon(aes(ymin = ((plow*100)), ymax = ((phigh*100))),
+              linetype = 2, alpha = .3, fill = "#014421") + # plot CI
+  ylab("Percent tree cover change (2000-2020)") +
+  xlab("Percent white population") +
+  ylim(-10, 30) +
+  theme(text = element_text(size = 20, family="Tahoma"),
+        # axis.text.x = element_text(size =25, colour = "black"),
+        # axis.text.y = element_text(size = 23, colour = "black"),
+        axis.title.x = element_text(size = 22,
+                                    ## increase margin btwn axis title and text
+                                    margin = margin(t = 5, r = 0, b = 0, l = 0)),
+        axis.title.y = element_text(size = 22,
+                                    ## increase margin btwn axis title and text
+                                    margin = margin(t = 0, r = 5, b = 0, l = 0)),
+        legend.position = "none",
+        # legend.title = element_text(size = 14),
+        #panel.border = element_rect(colour = "black", fill=NA, size = 1.1),
+        #legend.box.background = element_rect(colour = "black", size = 1)
+        legend.background = element_blank())
+
+  
+# get side density plots
+treecov.whinc.ua.pop.sperr.plot <- ggMarginal(treecov.whinc.ua.pop.sperr.plot, type = "density", 
+           size = 9, ## change size of side density plots
+           fill = "#014421",
+           )
+
+treecov.whinc.ua.pop.sperr.plot
+ggsave("manuscript/figures/treecov.whinc.ua.pop.sperr.pwhite.tif", treecov.whinc.ua.pop.sperr.plot, width = 7, height = 7)
+```
+
+
+
+
+
+
+
+
+# 3. LST change spatial error model (influence of tree cover on LST change)
+```{r}
+# run this mod with spatial error
+# LST change vs treecov x income + treecov x whiteness
+## LST change decreases with tree cover in low income, but increases with tree cover with high income
+# test <- lm(LSTchange00_20 ~ treecovProp2020*HINC19 +
+#              treecovProp2020*PWHITE20 + POPDEN20KM2,
+#            data = tract.EDA.dat)
+# summary(test)
+
+
+# set up to rn spatial models and calc Moran's I
+# define neighboring polygons
+## produces for each polygon a list of all neighboring polygons
+### need this bc edges cross
+sf_use_s2(FALSE)
+
+# remove income NAs for moran.mc function to work on income mod residuals
+tract.EDA.dat.sp <- tract.EDA.dat.sp %>% 
+  filter(!is.na(HINC19)) %>% 
+  filter(!is.na(LSTchange00_20))
+
+tract.EDA.dat <- tract.EDA.dat %>% 
+  filter(!is.na(HINC19)) %>% 
+  filter(!is.na(LSTchange00_20))
+
+nb.changemods <- poly2nb(tract.EDA.dat.sp, queen=TRUE) ## function to get neighbors
+
+# assign weights to neighbors - assigning equal weights
+lw.changemods <- nb2listw(nb.changemods, style="W", zero.policy=TRUE)
+
+# calc Moran's I in intial data
+## I = , p = 
+# moran.mc(tract.EDA.dat.sp$LSTchange00_20, 
+#          lw.changemods, nsim=999, alternative="greater",
+#          na.action = na.omit)
+
+## remove unnecessary spatial objects to save space
+rm(tract.EDA.dat.sp)
+rm(nb.changemods)
+
+## get scaled variables
+tract.EDA.dat$HINC19_scaled <- scale(tract.EDA.dat$HINC19, 
+                        center = T, scale = T)
+tract.EDA.dat$HINC19Impute_scaled <- scale(tract.EDA.dat$HINC19Impute, 
+                        center = T, scale = T)
+tract.EDA.dat$PWHITE20_scaled <- scale(tract.EDA.dat$PWHITE20, 
+                        center = T, scale = T)
+tract.EDA.dat$treecovProp2020_scaled <- scale(tract.EDA.dat$treecovProp2020, 
+                        center = T, scale = T)
+tract.EDA.dat$treecovPropChange00_20_scaled <- scale(tract.EDA.dat$treecovPropChange00_20, 
+                        center = T, scale = T)
+tract.EDA.dat$numChecklists2020AllLists_scaled <- scale(tract.EDA.dat$numChecklists2020AllLists, 
+                        center = T, scale = T)
+tract.EDA.dat$sppRichness2020AllLists_scaled <- scale(tract.EDA.dat$sppRichness2020AllLists, 
+                        center = T, scale = T)
+tract.EDA.dat$areaM2_scaled <- scale(tract.EDA.dat$areaM2, 
+                        center = T, scale = T)
+tract.EDA.dat$POPDEN20KM2_scaled <- scale(tract.EDA.dat$POPDEN20KM2, 
+                        center = T, scale = T)
+tract.EDA.dat$MHLTH_CrudePrevWMean_scaled <- scale(tract.EDA.dat$MHLTH_CrudePrevWMean, 
+                        center = T, scale = T)
+tract.EDA.dat$LSTchange00_20_scaled <- scale(tract.EDA.dat$LSTchange00_20, 
+                        center = T, scale = T)
+tract.EDA.dat$LST2000mean_scaled <- scale(tract.EDA.dat$LST2000mean, 
+                        center = T, scale = T)
+
+# --------------------------------------------------------
+# 
+# # run the spatial error model - LSTchange ~ treecov*income + treecov*whiteness
+# ## 9.1 GB memory needed for filter with min 200 tracts per urban area - 57 urban areas
+# ## 
+# lst.treecov.x.whinc.sperr <- errorsarlm(formula = LSTchange00_20_scaled ~ treecovProp2020_scaled*PWHITE20_scaled + 
+#                                         treecovProp2020_scaled*HINC19_scaled + POPDEN20KM2_scaled, 
+#                            data = tract.EDA.dat, lw.changemods, zero.policy = T)
+# # lst.treecov.x.whinc.sperr <- readRDS("C:/Users/User/Desktop/GreenInequityLocalDisk/models/spatialErrorMods/lst.treecov.x.whinc.sperr.rds") ## read in model
+# summary(lst.treecov.x.whinc.sperr)
+# 
+# # save mod
+# # write_rds(lst.treecov.whinc.sperr, "C:/Users/User/Desktop/GreenInequityLocalDisk/models/spatialErrorMods/lst.treecov.x.whinc.sperr.rds") ## save to local disk first to be safe
+# 
+# # calc Moran's I on model residuals - 
+# ## I = -0.094503, p = 0.999
+# moran.mc(resid(lst.treecov.x.whinc.sperr), 
+#          lw.changemods, nsim=999, alternative="greater",
+#          na.action = na.omit)
+# 
+# # --------------------------------------------------------
+# 
+# # run the spatial error model - LSTchange ~ treecov + income + whiteness
+# ## 9.1 GB memory needed for filter with min 200 tracts per urban area - 57 urban areas
+# ## 
+# lst.treecov.whinc.sperr <- errorsarlm(formula = LSTchange00_20_scaled ~ treecovProp2020_scaled + PWHITE20_scaled + 
+#                                         HINC19_scaled + POPDEN20KM2_scaled, 
+#                            data = tract.EDA.dat, lw.changemods, zero.policy = T)
+# # lst.treecov.whinc.sperr <- readRDS("C:/Users/User/Desktop/GreenInequityLocalDisk/models/spatialErrorMods/lst.treecov.whinc.sperr.rds") ## read in model
+# summary(lst.treecov.whinc.sperr)
+# 
+# # save mod
+# # write_rds(lst.treecov.whinc.sperr, "C:/Users/User/Desktop/GreenInequityLocalDisk/models/spatialErrorMods/lst.treecov.whinc.sperr.rds") ## save to local disk first to be safe
+# 
+# # calc Moran's I on model residuals - 
+# ## I = -0.094503, p = 0.999
+# moran.mc(resid(lst.treecov.whinc.sperr), 
+#          lw.changemods, nsim=999, alternative="greater",
+#          na.action = na.omit)
+
+# --------------------------------------------------------
+
+# run the spatial error model - LSTchange ~ treecov + income + whiteness - WITH URBAN AREA
+## 9.1 GB memory needed for filter with min 200 tracts per urban area - 57 urban areas
+## all vars sig except income
+## whiteness, treecov, mean 2000 lst, popdensity neg (mean 2000 lst, treecov strongest)
+lst.treecov.whinc.ua.sperr <- errorsarlm(formula = LSTchange00_20_scaled ~ treecovProp2020_scaled + PWHITE20_scaled + 
+                                        HINC19_scaled + LST2000mean_scaled + POPDEN20KM2_scaled +
+                                        NAMELSAD10, 
+                           data = tract.EDA.dat, lw.changemods, zero.policy = T)
+# lst.treecov.whinc.ua.sperr <- readRDS("C:/Users/User/Desktop/GreenInequityLocalDisk/models/spatialErrorMods/lstL5L7L8.treecov.whinc.ua.sperr.67cities.rds") ## read in model
+summary(lst.treecov.whinc.ua.sperr)
+
+# save mod (done)
+# write_rds(lst.treecov.whinc.ua.sperr, "C:/Users/User/Desktop/GreenInequityLocalDisk/models/spatialErrorMods/lstL5L7L8.multiyear.whinc.ua.sperr.67cities.rds") ## save to local disk first to be safe
+
+# calc Moran's I on model residuals - 
+## I = -0.050771, p = 0.999
+moran.mc(resid(lst.treecov.whinc.ua.sperr), 
+         lw.changemods, nsim=999, alternative="greater",
+         na.action = na.omit)
+```
+
+# check residuals
+```{r}
+tract.EDA.dat$lstchange_resid <- resid(lst.treecov.whinc.ua.sperr)
+
+# tract.EDA.dat %>% 
+#   group_by(NAMELSAD10) %>% 
+#   summarize(lstchange_resid = sum(lstchange_resid)) %>% 
+#   arrange(sum_lstchange_resid)
+
+# treecovProp2020 + PWHITE20 + HINC19 + LST2000mean + POPDEN20KM2 +  NAMELSAD10
+
+tract.EDA.dat %>% 
+  ggplot(aes(treecovProp2020, lstchange_resid)) +
+  geom_point(alpha = 0.2) 
+
+tract.EDA.dat %>% 
+  ggplot(aes(lstchange_resid)) +
+  geom_histogram()
+```
+
+
+
+
+# 3. plot final lst change spatial error mod (effect of tree cover)
+```{r}
+# read in model
+# lst.treecov.whinc.ua.sperr <- readRDS("C:/Users/User/Desktop/GreenInequityLocalDisk/models/spatialErrorMods/lstL5L7L8.treecov.whinc.ua.sperr.67cities.rds") ## read in model
+
+# LSTchange00_20_scaled ~ treecovProp2020_scaled + 
+#     PWHITE20_scaled + HINC19_scaled + LST2000mean_scaled + POPDEN20KM2_scaled + 
+#     NAMELSAD10
+
+# plot marginal effect of tree cover
+
+## generate range of income values to use for model predictions
+treecov <- range(na.omit(tract.EDA.dat$treecovProp2020_scaled)) ## c(-2, 2) # def range of predictor in standard scale
+treecov <- seq(from = treecov[1],to = treecov[2], length.out = 200) ## dummy temp evenly spread across range
+
+## create dataframe with other variables in model - full range of var of interest for each city
+### set up dataframe for first city
+data=data.frame(treecovProp2020_scaled = treecov, ## set vals for vars of interest
+                 ## set values for other variables
+                 PWHITE20_scaled = rep(mean(tract.EDA.dat$PWHITE20_scaled, na.rm = T), length(treecov)),
+                 HINC19_scaled = rep(mean(tract.EDA.dat$HINC19_scaled, na.rm = T), length(treecov)),
+                 LST2000mean_scaled = rep(mean(tract.EDA.dat$LST2000mean_scaled, na.rm = T), length(treecov)),
+                 POPDEN20KM2_scaled = rep(mean(tract.EDA.dat$POPDEN20KM2_scaled, na.rm = T), length(treecov)),
+                 NAMELSAD10 = rep(unique(tract.EDA.dat$NAMELSAD10)[1], length(treecov)),
+                 LSTchange00_20_scaled = rep(mean(tract.EDA.dat$LSTchange00_20_scaled, 
+                                                          na.rm = T), length(treecov))) ## set up grid of values
+### append dataframes for the rest of the cities
+for (i in 2:length(unique(tract.EDA.dat$NAMELSAD10))) {
+  data <- rbind(data,
+                data.frame(treecovProp2020_scaled = treecov, ## set vals for vars of interest
+                 ## set values for other variables
+                 PWHITE20_scaled = rep(mean(tract.EDA.dat$PWHITE20_scaled, na.rm = T), length(treecov)),
+                 HINC19_scaled = rep(mean(tract.EDA.dat$HINC19_scaled, na.rm = T), length(treecov)),
+                 LST2000mean_scaled = rep(mean(tract.EDA.dat$LST2000mean_scaled, na.rm = T), length(treecov)),
+                 POPDEN20KM2_scaled = rep(mean(tract.EDA.dat$POPDEN20KM2_scaled, na.rm = T), length(treecov)),
+                 NAMELSAD10 = rep(unique(tract.EDA.dat$NAMELSAD10)[i], length(treecov)),
+                 LSTchange00_20_scaled = rep(mean(tract.EDA.dat$LSTchange00_20_scaled, 
+                                                          na.rm = T), length(treecov)))) ## set up grid of values
+}
+
+# for some reason code above results in NAMELSAD10 with 57 levels even though 
+# only 56 values - convert to character from factor to fix this
+data$NAMELSAD10 <- as.character(data$NAMELSAD10)
+
+# get model predictions for all cities
+pred.all <- predict(lst.treecov.whinc.ua.sperr, newdata = data, lw = lw.changemods, pred.type = "TS")
+
+# join model predictions to data used to generate predictions
+data$pred <- pred.all[,1]
+
+# unscale variables
+data$treecovProp2020 <- data$treecovProp2020_scaled*sd(tract.EDA.dat$treecovProp2020)+mean(tract.EDA.dat$treecovProp2020, na.rm = T)
+data$LSTchange00_20 <- data$pred*sd(tract.EDA.dat$LSTchange00_20)+mean(tract.EDA.dat$LSTchange00_20, na.rm = T)
+
+### calculate CI for scaled estimates and then unscale
+se = 0.0056483 ## using estimate standard error from income covariate
+data$plow <- (data$pred-2*sqrt(se))*sd(tract.EDA.dat$LSTchange00_20)+mean(tract.EDA.dat$LSTchange00_20, na.rm = T) ## calc lower CI
+data$phigh <- (data$pred +2*sqrt(se))*sd(tract.EDA.dat$LSTchange00_20)+mean(tract.EDA.dat$LSTchange00_20, na.rm = T) ## calc upper CI
+
+# calculate effect size
+## -3.583539 for every 100% tree cover change
+(data$LSTchange00_20[200]-data$LSTchange00_20[1])/ # tree cover change difference
+  (data$treecovProp2020[200]-data$treecovProp2020[1]) # income difference
+
+
+# # set up tracts data to differentiate example city datapoints from the rest
+# tract.EDA.dat <- tract.EDA.dat %>% 
+#   mutate(exampleCity = ifelse(NAMELSAD10 == "Houston, TX Urbanized Area", "Houston, Texas", "All other cities"))
+
+
+## create plot - plotting avg across all cities
+lst.treecov.whinc.ua.sperr.plot <- 
+  data %>%
+  # filter(NAMELSAD10 == "Omaha, NE--IA Urbanized Area") %>%
+  filter(NAMELSAD10 == "Los Angeles--Long Beach--Anaheim, CA Urbanized Area") %>%
+  group_by(treecovProp2020) %>% 
+  summarize(LSTchange00_20 = mean(LSTchange00_20),
+            plow = mean(plow),
+            phigh = mean(phigh)) %>% ## get avg across all cities
+  ggplot(aes((treecovProp2020*100), LSTchange00_20)) +
+    
+  ## plot raw data with example city standing out in different color
+  geom_point(data = tract.EDA.dat, 
+             aes(treecovProp2020*100, LSTchange00_20), color = "grey", alpha = 0.1) + 
+  #                color = exampleCity,
+  #                alpha = exampleCity,
+  #                shape = exampleCity)) +
+  # scale_color_manual(values = c("grey", "#b4392d")) +
+  # scale_alpha_manual(values = c(0.1, 0.7)) +
+  # scale_shape_manual(values = c(0, 1)) + 
+    
+  # plot model predictions
+  geom_line(size = 1, color = "#650309") + # overlay line
+  geom_ribbon(aes(ymin = (plow), ymax = (phigh)), 
+              linetype = 2, alpha = .3, fill = "#650309") + # plot CI
+  
+  ylab("Land surface temperature change 2000-2020 (°C)") +
+  xlab("Percent tree cover") +
+  ylim(-6, 5) +
+  theme(text = element_text(size = 20, family="Tahoma"), 
+        # axis.text.x = element_text(size =25, colour = "black"),
+        # axis.text.y = element_text(size = 23, colour = "black"), 
+        axis.title.x = element_text(size = 22,
+                                    ## increase margin btwn axis title and text
+                                    margin = margin(t = 5, r = 0, b = 0, l = 0)),
+        axis.title.y = element_text(size = 20.8, 
+                                    ## increase margin btwn axis title and text
+                                    margin = margin(t = 0, r = 5, b = 0, l = 0)),
+        legend.position = "none",
+        # legend.title = element_text(size = 14),
+        #panel.border = element_rect(colour = "black", fill=NA, size = 1.1),
+        #legend.box.background = element_rect(colour = "black", size = 1)
+        legend.background = element_blank())
+
+# get side density plots
+lst.treecov.whinc.ua.sperr.plot <- ggMarginal(lst.treecov.whinc.ua.sperr.plot, type = "density", 
+           size = 9, ## change size of side density plots
+           fill = "#650309",
+           )  
+
+lst.treecov.whinc.ua.sperr.plot
+ggsave("manuscript/figures/lst.treecov.whinc.ua.sperr.treecov.tif", lst.treecov.whinc.ua.sperr.plot, width = 7, height = 7)
+```
+
+
+
+# 3. plot final lst change spatial error mod (effect of whiteness)
+```{r}
+# -----------------------------------------------------------------
+
+# plot marginal effect of whiteness
+
+PWHITE <- range(na.omit(tract.EDA.dat$PWHITE20_scaled)) ## c(-2, 2) # def range of predictor in standard scale
+PWHITE <- seq(from = PWHITE[1],to = PWHITE[2], length.out = 200) ## dummy temp evenly spread across range
+
+## create dataframe with other variables in model - full range of var of interest for each city
+### set up dataframe for first city
+data=data.frame(PWHITE20_scaled = PWHITE, ## set vals for vars of interest
+                 ## set values for other variables
+                 treecovProp2020_scaled = rep(mean(tract.EDA.dat$treecovProp2020_scaled, na.rm = T), length(PWHITE)),
+                 HINC19_scaled = rep(mean(tract.EDA.dat$HINC19_scaled, na.rm = T), length(PWHITE)),
+                 LST2000mean_scaled = rep(mean(tract.EDA.dat$LST2000mean_scaled, na.rm = T), length(PWHITE)),
+                 POPDEN20KM2_scaled = rep(mean(tract.EDA.dat$POPDEN20KM2_scaled, na.rm = T), length(PWHITE)),
+                 NAMELSAD10 = rep(unique(tract.EDA.dat$NAMELSAD10)[1], length(PWHITE)),
+                 LSTchange00_20_scaled = rep(mean(tract.EDA.dat$LSTchange00_20_scaled, 
+                                                          na.rm = T), length(PWHITE))) ## set up grid of values
+### append dataframes for the rest of the cities
+for (i in 2:length(unique(tract.EDA.dat$NAMELSAD10))) {
+  data <- rbind(data,
+                data.frame(PWHITE20_scaled = PWHITE, ## set vals for vars of interest
+                 ## set values for other variables
+                 treecovProp2020_scaled = rep(mean(tract.EDA.dat$treecovProp2020_scaled, na.rm = T), length(PWHITE)),
+                 HINC19_scaled = rep(mean(tract.EDA.dat$HINC19_scaled, na.rm = T), length(PWHITE)),
+                 LST2000mean_scaled = rep(mean(tract.EDA.dat$LST2000mean_scaled, na.rm = T), length(PWHITE)),
+                 POPDEN20KM2_scaled = rep(mean(tract.EDA.dat$POPDEN20KM2_scaled, na.rm = T), length(PWHITE)),
+                 NAMELSAD10 = rep(unique(tract.EDA.dat$NAMELSAD10)[i], length(PWHITE)),
+                 LSTchange00_20_scaled = rep(mean(tract.EDA.dat$LSTchange00_20_scaled, 
+                                                          na.rm = T), length(PWHITE)))) ## set up grid of values
+}
+
+# for some reason code above results in NAMELSAD10 with 57 levels even though 
+# only 56 values - convert to character from factor to fix this
+data$NAMELSAD10 <- as.character(data$NAMELSAD10)
+
+# get model predictions for all cities
+pred.all <- predict(lst.treecov.whinc.ua.sperr, newdata = data, lw = lw.changemods, pred.type = "TS")
+
+# join model predictions to data used to generate predictions
+data$pred <- pred.all[,1]
+
+# unscale variables
+data$PWHITE20 <- data$PWHITE20_scaled*sd(tract.EDA.dat$PWHITE20)+mean(tract.EDA.dat$PWHITE20, na.rm = T)
+data$LSTchange00_20 <- data$pred*sd(tract.EDA.dat$LSTchange00_20)+mean(tract.EDA.dat$LSTchange00_20, na.rm = T)
+
+### calculate CI for scaled estimates and then unscale
+se = 0.0050974 ## using estimate standard error from income covariate
+data$plow <- (data$pred-2*sqrt(se))*sd(tract.EDA.dat$LSTchange00_20)+mean(tract.EDA.dat$LSTchange00_20, na.rm = T) ## calc lower CI
+data$phigh <- (data$pred +2*sqrt(se))*sd(tract.EDA.dat$LSTchange00_20)+mean(tract.EDA.dat$LSTchange00_20, na.rm = T) ## calc upper CI
+
+# # set up tracts data to differentiate example city datapoints from the rest
+# tract.EDA.dat <- tract.EDA.dat %>% 
+#   mutate(exampleCity = ifelse(NAMELSAD10 == "Houston, TX Urbanized Area", "Houston, Texas", "All other cities"))
+
+## create plot - plotting avg across all cities
+lst.treecov.whinc.ua.sperr.plot <-
+  data %>%
+  # filter(NAMELSAD10 == "Omaha, NE--IA Urbanized Area") %>% 
+  filter(NAMELSAD10 == "Los Angeles--Long Beach--Anaheim, CA Urbanized Area") %>%
+  group_by(PWHITE20) %>% 
+  summarize(LSTchange00_20 = mean(LSTchange00_20),
+            plow = mean(plow),
+            phigh = mean(phigh)) %>% ## get avg across all cities
+  ggplot(aes((PWHITE20*100), LSTchange00_20)) +
+  
+  ## plot raw data with example city standing out in different color
+  geom_point(data = tract.EDA.dat, 
+             aes(PWHITE20*100, LSTchange00_20), color = "grey", alpha = 0.1) + 
+                 # color = exampleCity,
+                 # alpha = exampleCity,
+                 # shape = exampleCity)) +
+  # scale_color_manual(values = c("grey", "#b4392d")) +
+  # scale_alpha_manual(values = c(0.1, 0.7)) +
+  # scale_shape_manual(values = c(0, 1)) + 
+  
+  # plot model predictions
+  geom_line(size = 1, color = "#650309") + # overlay line
+  geom_ribbon(aes(ymin = (plow), ymax = (phigh)), 
+              linetype = 2, alpha = .3, fill = "#650309") + # plot CI
+  ylab("Land surface temperature change (°C)") +
+  xlab("Percent white population") +
+  ylim(-6, 5) +
+  theme(text = element_text(size = 20, family="Tahoma"), 
+        # axis.text.x = element_text(size =25, colour = "black"),
+        # axis.text.y = element_text(size = 23, colour = "black"), 
+        axis.title.x = element_text(size = 22,
+                                    ## increase margin btwn axis title and text
+                                    margin = margin(t = 5, r = 0, b = 0, l = 0)),
+        axis.title.y = element_text(size = 20.8, 
+                                    ## increase margin btwn axis title and text
+                                    margin = margin(t = 0, r = 5, b = 0, l = 0)),
+        legend.position = "none",
+        # legend.title = element_text(size = 14),
+        #panel.border = element_rect(colour = "black", fill=NA, size = 1.1),
+        #legend.box.background = element_rect(colour = "black", size = 1)
+        legend.background = element_blank())
+
+# get side density plots
+lst.treecov.whinc.ua.sperr.plot <- ggMarginal(lst.treecov.whinc.ua.sperr.plot, type = "density", 
+           size = 9, ## change size of side density plots
+           fill = "#650309",
+           )  
+
+lst.treecov.whinc.ua.sperr.plot
+ggsave("manuscript/figures/lst.treecov.whinc.ua.sperr.pwhite.tif", lst.treecov.whinc.ua.sperr.plot, width = 7, height = 7)
+```
+
+
+
+
+
+# 5. run bird spp richness ~ income and whiteness mod
+```{r}
+# set up to rn spatial models and calc Moran's I
+# define neighboring polygons
+## produces for each polygon a list of all neighboring polygons
+### need this bc edges cross
+sf_use_s2(FALSE)
+
+# remove income NAs for moran.mc function to work on income mod residuals
+tract.EDA.dat.sp <- tract.EDA.dat.sp %>% 
+  filter(!is.na(HINC19Impute)) %>% 
+  filter(!is.na(sppRichness2020AllLists))
+
+tract.EDA.dat <- tract.EDA.dat %>% ## also remove nas for non spatial df
+  filter(!is.na(HINC19Impute)) %>% 
+  filter(!is.na(sppRichness2020AllLists))
+
+nb.changemods <- poly2nb(tract.EDA.dat.sp, queen=TRUE) ## function to get neighbors
+
+# assign weights to neighbors - assigning equal weights
+lw.changemods <- nb2listw(nb.changemods, style="W", zero.policy=TRUE)
+
+# calc Moran's I in intial data
+## I = 0.27314, p = 0.001
+# moran.mc(tract.EDA.dat.sp$sppRichness2020, 
+#          lw.changemods, nsim=999, alternative="greater",
+#          na.action = na.omit)
+
+## remove unnecessary spatial objects to save space
+rm(tract.EDA.dat.sp)
+rm(nb.changemods)
+
+## get scaled variables
+tract.EDA.dat$HINC19_scaled <- scale(tract.EDA.dat$HINC19, 
+                        center = T, scale = T)
+tract.EDA.dat$HINC19Impute_scaled <- scale(tract.EDA.dat$HINC19Impute, 
+                        center = T, scale = T)
+tract.EDA.dat$PWHITE20_scaled <- scale(tract.EDA.dat$PWHITE20, 
+                        center = T, scale = T)
+tract.EDA.dat$treecovProp2020_scaled <- scale(tract.EDA.dat$treecovProp2020, 
+                        center = T, scale = T)
+tract.EDA.dat$treecovPropChange00_20_scaled <- scale(tract.EDA.dat$treecovPropChange00_20, 
+                        center = T, scale = T)
+tract.EDA.dat$numChecklists2020AllLists_scaled <- scale(tract.EDA.dat$numChecklists2020AllLists, 
+                        center = T, scale = T)
+tract.EDA.dat$sppRichness2020AllLists_scaled <- scale(tract.EDA.dat$sppRichness2020AllLists, 
+                        center = T, scale = T)
+tract.EDA.dat$areaM2_scaled <- scale(tract.EDA.dat$areaM2, 
+                        center = T, scale = T)
+tract.EDA.dat$POPDEN20KM2_scaled <- scale(tract.EDA.dat$POPDEN20KM2, 
+                        center = T, scale = T)
+tract.EDA.dat$MHLTH_CrudePrevWMean_scaled <- scale(tract.EDA.dat$MHLTH_CrudePrevWMean, 
+                        center = T, scale = T)
+tract.EDA.dat$LSTchange00_20_scaled <- scale(tract.EDA.dat$LSTchange00_20, 
+                        center = T, scale = T)
+tract.EDA.dat$LST2000mean_scaled <- scale(tract.EDA.dat$LST2000mean, 
+                        center = T, scale = T)
+
+# --------------------------------------------------------
+
+# # run the spatial error model - sppRichness2020_scaled ~ treecovProp2020_scaled + PWHITE20_scaled - NO AREA
+# ## 4.7 GB memory needed for filter with min 200 tracts per urban area - 57 urban areas
+# ## 
+# richness.whinc.sperr <- errorsarlm(formula = sppRichness2020_scaled ~ treecovProp2020_scaled + PWHITE20_scaled + 
+#                                         HINC19Impute_scaled + numChecklists2020_scaled, 
+#                            data = tract.EDA.dat, lw.changemods, zero.policy = T)
+# # test <- readRDS("models/spatialErrorMods/richness.whinc.sperr.rds") ## read in model
+# summary(richness.whinc.sperr)
+# 
+# # save mod
+# write_rds(richness.whinc.sperr, "models/spatialErrorMods/richness.whinc.sperr.rds") 
+# 
+# # calc Moran's I on model residuals - 
+# ## I = -0.010269, p = 0.987
+# moran.mc(resid(richness.whinc.sperr), 
+#          lw.changemods, nsim=999, alternative="greater",
+#          na.action = na.omit)
+
+# -------------------------------------------------------------------
+
+# # run the spatial error model - sppRichness2020_scaled ~ treecovProp2020_scaled + PWHITE20_scaled - WITH AREA
+# ## 4.7 GB memory needed for filter with min 200 tracts per urban area - 57 urban areas
+# ## 
+# richness.whinc.area.sperr <- errorsarlm(formula = sppRichness2020_scaled ~ treecovProp2020_scaled + PWHITE20_scaled + 
+#                                         HINC19Impute_scaled + numChecklists2020_scaled + areaM2_scaled, 
+#                            data = tract.EDA.dat, lw.changemods, zero.policy = T)
+# richness.whinc.area.sperr <- readRDS("models/spatialErrorMods/richness.whinc.area.sperr.rds") ## read in model
+# summary(richness.whinc.area.sperr)
+# 
+# # save mod
+# # write_rds(richness.whinc.area.sperr, "models/spatialErrorMods/richness.whinc.area.sperr.rds") 
+# 
+# # calc Moran's I on model residuals - 
+# ## I = -0.013108, p = 0.994
+# moran.mc(resid(richness.whinc.area.sperr), 
+#          lw.changemods, nsim=999, alternative="greater",
+#          na.action = na.omit)
+
+# -------------------------------
+
+# # spp richness mod with area and pop density
+# richness.whinc.areapop.sperr <- errorsarlm(formula = sppRichness2020_scaled ~ treecovProp2020_scaled + PWHITE20_scaled + 
+#                                         HINC19Impute_scaled + numChecklists2020_scaled + areaM2_scaled + POPDEN20KM2_scaled, 
+#                            data = tract.EDA.dat, lw.changemods, zero.policy = T)
+# # richness.whinc.sperr <- readRDS("models/spatialErrorMods/richness.whinc.areapop.sperr.rds") ## read in model
+# summary(richness.whinc.areapop.sperr)
+# 
+# # save mod
+# write_rds(richness.whinc.areapop.sperr, "models/spatialErrorMods/richness.whinc.areapop.sperr.rds") 
+# 
+# # calc Moran's I on model residuals - 
+# ## I = , p = 
+# moran.mc(resid(richness.whinc.areapop.sperr), 
+#          lw.changemods, nsim=999, alternative="greater",
+#          na.action = na.omit)
+
+# -------------------------------
+
+# spp richness mod with area and pop density and urban area
+## income pos, whiteness not sig
+## all other vars sig pos except pop density sig neg
+richness.whinc.areapop.ua.sperr <- errorsarlm(formula = sppRichness2020AllLists_scaled ~ treecovProp2020_scaled + PWHITE20_scaled + 
+                                        HINC19Impute_scaled + numChecklists2020AllLists_scaled + areaM2_scaled + POPDEN20KM2_scaled +
+                                        NAMELSAD10, 
+                           data = tract.EDA.dat, lw.changemods, zero.policy = T)
+# richness.whinc.areapop.ua.sperr <- readRDS("models/spatialErrorMods/richness.whinc.areapop.ua.sperr.rds") ## read in model
+summary(richness.whinc.areapop.ua.sperr)
+
+# save mod
+# write_rds(richness.whinc.areapop.ua.sperr, "models/spatialErrorMods/richness.whinc.areapop.ua.sperr.rds") 
+
+# calc Moran's I on model residuals - 
+## I = -0.0021026, p = 0.67
+moran.mc(resid(richness.whinc.areapop.ua.sperr), 
+         lw.changemods, nsim=999, alternative="greater",
+         na.action = na.omit)
+```
+
+# check residuals
+```{r}
+tract.EDA.dat$richness_resid <- resid(richness.whinc.areapop.ua.sperr)
+
+# tract.EDA.dat %>% 
+#   group_by(NAMELSAD10) %>% 
+#   summarize(richness_resid = sum(richness_resid)) %>% 
+#   arrange(sum_richness_resid)
+
+# treecovProp2020 + 
+#     PWHITE20 + HINC19Impute + numChecklists2020AllLists + 
+#     areaM2 + POPDEN20KM2 + NAMELSAD10
+
+tract.EDA.dat %>% 
+  ggplot(aes(treecovProp2020, richness_resid)) +
+  geom_point(alpha = 0.2) 
+  # xlim(0,500)
+
+tract.EDA.dat %>% 
+  ggplot(aes(richness_resid)) +
+  geom_histogram()
+```
+
+
+# 5. plot final bird spp richness spatial error mod (effect of whiteness)
+```{r}
+# read in model
+# richness.whinc.areapop.ua.sperr <- readRDS("models/spatialErrorMods/richness.whinc.areapop.ua.sperr.rds") ## read in model
+
+# sppRichness2020AllLists_scaled ~ treecovProp2020_scaled + 
+#     PWHITE20_scaled + HINC19Impute_scaled + numChecklists2020AllLists_scaled + 
+#     areaM2_scaled + POPDEN20KM2_scaled + NAMELSAD10
+
+# plot marginal effect of whiteness
+
+## generate range of income values to use for model predictions
+PWHITE <- range(na.omit(tract.EDA.dat$PWHITE20_scaled)) ## c(-2, 2) # def range of predictor in standard scale
+PWHITE <- seq(from = PWHITE[1],to = PWHITE[2], length.out = 200) ## dummy temp evenly spread across range
+
+## create dataframe with other variables in model - full range of var of interest for each city
+### set up dataframe for first city
+data=data.frame(PWHITE20_scaled = PWHITE, ## set vals for vars of interest
+                 ## set values for other variables
+                 treecovProp2020_scaled = rep(mean(tract.EDA.dat$treecovProp2020_scaled, na.rm = T), length(PWHITE)),
+                 HINC19Impute_scaled = rep(mean(tract.EDA.dat$HINC19Impute_scaled, na.rm = T), length(PWHITE)),
+                 numChecklists2020AllLists_scaled = rep(mean(tract.EDA.dat$numChecklists2020AllLists_scaled, na.rm = T), length(PWHITE)),
+                 areaM2_scaled = rep(mean(tract.EDA.dat$areaM2_scaled, na.rm = T), length(PWHITE)),
+                 POPDEN20KM2_scaled = rep(mean(tract.EDA.dat$POPDEN20KM2_scaled, na.rm = T), length(PWHITE)),
+                 NAMELSAD10 = rep(unique(tract.EDA.dat$NAMELSAD10)[1], length(PWHITE)),
+                 sppRichness2020AllLists_scaled = rep(mean(tract.EDA.dat$sppRichness2020AllLists_scaled, 
+                                                          na.rm = T), length(PWHITE))) ## set up grid of values
+### append dataframes for the rest of the cities
+for (i in 2:length(unique(tract.EDA.dat$NAMELSAD10))) {
+  data <- rbind(data,
+                data.frame(PWHITE20_scaled = PWHITE, ## set vals for vars of interest
+                 ## set values for other variables
+                 treecovProp2020_scaled = rep(mean(tract.EDA.dat$treecovProp2020_scaled, na.rm = T), length(PWHITE)),
+                 HINC19Impute_scaled = rep(mean(tract.EDA.dat$HINC19Impute_scaled, na.rm = T), length(PWHITE)),
+                 numChecklists2020AllLists_scaled = rep(mean(tract.EDA.dat$numChecklists2020AllLists_scaled, na.rm = T), length(PWHITE)),
+                 areaM2_scaled = rep(mean(tract.EDA.dat$areaM2_scaled, na.rm = T), length(PWHITE)),
+                 POPDEN20KM2_scaled = rep(mean(tract.EDA.dat$POPDEN20KM2_scaled, na.rm = T), length(PWHITE)),
+                 NAMELSAD10 = rep(unique(tract.EDA.dat$NAMELSAD10)[i], length(PWHITE)),
+                 sppRichness2020AllLists_scaled = rep(mean(tract.EDA.dat$sppRichness2020AllLists_scaled, 
+                                                          na.rm = T), length(PWHITE)))) ## set up grid of values
+}
+
+
+# for some reason code above results in NAMELSAD10 with 57 levels even though 
+# only 56 values - convert to character from factor to fix this
+data$NAMELSAD10 <- as.character(data$NAMELSAD10)
+
+# get model predictions for all cities
+pred.all <- predict(richness.whinc.areapop.ua.sperr, newdata = data, lw = lw.changemods, pred.type = "TS")
+
+# join model predictions to data used to generate predictions
+data$pred <- pred.all[,1]
+
+# unscale variables
+data$PWHITE20 <- data$PWHITE20_scaled*sd(tract.EDA.dat$PWHITE20)+mean(tract.EDA.dat$PWHITE20, na.rm = T)
+data$sppRichness2020AllLists <- data$pred*sd(tract.EDA.dat$sppRichness2020AllLists)+mean(tract.EDA.dat$sppRichness2020AllLists, na.rm = T)
+
+### calculate CI for scaled estimates and then unscale
+se = 0.0092000 ## using estimate standard error from income covariate
+data$plow <- (data$pred-2*sqrt(se))*sd(tract.EDA.dat$sppRichness2020AllLists)+mean(tract.EDA.dat$sppRichness2020AllLists, na.rm = T) ## calc lower CI
+data$phigh <- (data$pred +2*sqrt(se))*sd(tract.EDA.dat$sppRichness2020AllLists)+mean(tract.EDA.dat$sppRichness2020AllLists, na.rm = T) ## calc upper CI
+
+# calculate effect size
+## 2.009062 for a 100% change in white population
+(data$sppRichness2020AllLists[200]-data$sppRichness2020AllLists[1])/ # tree cover change difference
+  ((data$PWHITE20[200]-data$PWHITE20[1])) # income difference
+
+## create plot - plotting avg across all cities
+richness.whinc.areapop.ua.sperr.plot <-
+  data %>%
+  # filter(NAMELSAD10 == "Omaha, NE--IA Urbanized Area") %>% 
+  # filter(NAMELSAD10 == "Los Angeles--Long Beach--Anaheim, CA Urbanized Area") %>% 
+  group_by(PWHITE20) %>% 
+  summarize(sppRichness2020AllLists = mean(sppRichness2020AllLists),
+            plow = mean(plow),
+            phigh = mean(phigh)) %>% ## get avg across all cities
+  ggplot(aes((PWHITE20*100), sppRichness2020AllLists)) + 
+  
+  ## plot raw data
+  geom_point(data = tract.EDA.dat, 
+             aes(PWHITE20*100, sppRichness2020AllLists), color = "grey", alpha = 0.08) + 
+  #                color = exampleCity,
+  #                alpha = exampleCity,
+  #                shape = exampleCity)) +
+  # scale_color_manual(values = c("grey", "#b4392d")) +
+  # scale_alpha_manual(values = c(0.1, 0.7)) +
+  # scale_shape_manual(values = c(0, 1)) + 
+  
+  
+  # plot model predictions
+  geom_line(size = 1, color = "#2c497f") + # overlay line
+  geom_ribbon(aes(ymin = (plow), ymax = (phigh)), 
+              linetype = 2, alpha = .3, fill = "#2c497f") + # plot CI
+  ylab("Bird species richness") +
+  xlab("Percent white population") +
+  ylim(0, 125) +
+  theme(text = element_text(size = 20, family="Tahoma"), 
+        # axis.text.x = element_text(size =25, colour = "black"),
+        # axis.text.y = element_text(size = 23, colour = "black"), 
+        axis.title.x = element_text(size = 22,
+                                    ## increase margin btwn axis title and text
+                                    margin = margin(t = 5, r = 0, b = 0, l = 0)),
+        axis.title.y = element_text(size = 22, 
+                                    ## increase margin btwn axis title and text
+                                    margin = margin(t = 0, r = 5, b = 0, l = 0)),
+        legend.position = "none",
+        # legend.title = element_text(size = 14),
+        #panel.border = element_rect(colour = "black", fill=NA, size = 1.1),
+        #legend.box.background = element_rect(colour = "black", size = 1)
+        legend.background = element_blank())
+
+# get side density plots
+richness.whinc.areapop.ua.sperr.plot <- ggMarginal(richness.whinc.areapop.ua.sperr.plot, type = "density", 
+           size = 9, ## change size of side density plots
+           fill = "#2c497f",
+           )    
+
+richness.whinc.areapop.ua.sperr.plot
+# ggsave("manuscript/figures/richness.whinc.areapop.ua.sperr.richness.plot.tif", richness.whinc.areapop.ua.sperr.plot, width = 7, height = 7)
+```
+
+
+
+
+# 5. plot final bird spp richness spatial error mod (effect of tree cover)
+```{r}
+# --------------------------------------------------------
+
+# plot marginal effect of tree cover
+
+## generate range of income values to use for model predictions
+treecov <- range(na.omit(tract.EDA.dat$treecovProp2020_scaled)) ## c(-2, 2) # def range of predictor in standard scale
+treecov <- seq(from = treecov[1],to = treecov[2], length.out = 200) ## dummy temp evenly spread across range
+
+## create dataframe with other variables in model - full range of var of interest for each city
+### set up dataframe for first city
+data=data.frame(treecovProp2020_scaled = treecov, ## set vals for vars of interest
+                 ## set values for other variables
+                 HINC19Impute_scaled = rep(mean(tract.EDA.dat$HINC19Impute_scaled, na.rm = T), length(treecov)),
+                 PWHITE20_scaled = rep(mean(tract.EDA.dat$PWHITE20_scaled, na.rm = T), length(treecov)),
+                 numChecklists2020AllLists_scaled = rep(mean(tract.EDA.dat$numChecklists2020AllLists_scaled, na.rm = T), length(treecov)),
+                 areaM2_scaled = rep(mean(tract.EDA.dat$areaM2_scaled, na.rm = T), length(treecov)),
+                 POPDEN20KM2_scaled = rep(mean(tract.EDA.dat$POPDEN20KM2_scaled, na.rm = T), length(treecov)),
+                 NAMELSAD10 = rep(unique(tract.EDA.dat$NAMELSAD10)[1], length(treecov)),
+                 sppRichness2020AllLists_scaled = rep(mean(tract.EDA.dat$sppRichness2020AllLists_scaled, 
+                                                          na.rm = T), length(treecov))) ## set up grid of values
+### append dataframes for the rest of the cities
+for (i in 2:length(unique(tract.EDA.dat$NAMELSAD10))) {
+  data <- rbind(data,
+                data.frame(treecovProp2020_scaled = treecov, ## set vals for vars of interest
+                 ## set values for other variables
+                 HINC19Impute_scaled = rep(mean(tract.EDA.dat$HINC19Impute_scaled, na.rm = T), length(treecov)),
+                 PWHITE20_scaled = rep(mean(tract.EDA.dat$PWHITE20_scaled, na.rm = T), length(treecov)),
+                 numChecklists2020AllLists_scaled = rep(mean(tract.EDA.dat$numChecklists2020AllLists_scaled, na.rm = T), length(treecov)),
+                 areaM2_scaled = rep(mean(tract.EDA.dat$areaM2_scaled, na.rm = T), length(treecov)),
+                 POPDEN20KM2_scaled = rep(mean(tract.EDA.dat$POPDEN20KM2_scaled, na.rm = T), length(treecov)),
+                 NAMELSAD10 = rep(unique(tract.EDA.dat$NAMELSAD10)[i], length(treecov)),
+                 sppRichness2020AllLists_scaled = rep(mean(tract.EDA.dat$sppRichness2020AllLists_scaled, 
+                                                          na.rm = T), length(treecov)))) ## set up grid of values
+}
+
+
+
+# for some reason code above results in NAMELSAD10 with 57 levels even though 
+# only 56 values - convert to character from factor to fix this
+data$NAMELSAD10 <- as.character(data$NAMELSAD10)
+
+# get model predictions for all cities
+pred.all <- predict(richness.whinc.areapop.ua.sperr, newdata = data, lw = lw.changemods, pred.type = "TS")
+
+# join model predictions to data used to generate predictions
+data$pred <- pred.all[,1]
+
+# unscale variables
+data$treecovProp2020 <- data$treecovProp2020_scaled*sd(tract.EDA.dat$treecovProp2020)+mean(tract.EDA.dat$treecovProp2020, na.rm = T)
+data$sppRichness2020AllLists <- data$pred*sd(tract.EDA.dat$sppRichness2020AllLists)+mean(tract.EDA.dat$sppRichness2020AllLists, na.rm = T)
+
+### calculate CI for scaled estimates and then unscale
+se = 0.0096236 ## using estimate standard error from income covariate
+data$plow <- (data$pred-2*sqrt(se))*sd(tract.EDA.dat$sppRichness2020AllLists)+mean(tract.EDA.dat$sppRichness2020AllLists, na.rm = T) ## calc lower CI
+data$phigh <- (data$pred +2*sqrt(se))*sd(tract.EDA.dat$sppRichness2020AllLists)+mean(tract.EDA.dat$sppRichness2020AllLists, na.rm = T) ## calc upper CI
+
+# calculate effect size
+## 23.30302 for a 100% change in tree cover
+(data$sppRichness2020AllLists[200]-data$sppRichness2020AllLists[1])/ # tree cover change difference
+  ((data$treecovProp2020[200]-data$treecovProp2020[1])) # income difference
+
+## create plot - plotting avg across all cities
+richness.whinc.areapop.ua.sperr.plot <-
+  data %>%
+  # filter(NAMELSAD10 == "Omaha, NE--IA Urbanized Area") %>% 
+  # filter(NAMELSAD10 == "Los Angeles--Long Beach--Anaheim, CA Urbanized Area") %>% 
+  group_by(treecovProp2020) %>% 
+  summarize(sppRichness2020AllLists = mean(sppRichness2020AllLists),
+            plow = mean(plow),
+            phigh = mean(phigh)) %>% ## get avg across all cities
+  ggplot(aes((treecovProp2020*100), sppRichness2020AllLists)) + 
+  
+  ## plot raw data
+  geom_point(data = tract.EDA.dat, 
+             aes(treecovProp2020*100, sppRichness2020AllLists), color = "grey", alpha = 0.07) + 
+  #                color = exampleCity,
+  #                alpha = exampleCity,
+  #                shape = exampleCity)) +
+  # scale_color_manual(values = c("grey", "#b4392d")) +
+  # scale_alpha_manual(values = c(0.1, 0.7)) +
+  # scale_shape_manual(values = c(0, 1)) + 
+  
+  
+  
+  # plot model predictions
+  geom_line(size = 1, color = "#2c497f") + # overlay line
+  geom_ribbon(aes(ymin = (plow), ymax = (phigh)), 
+              linetype = 2, alpha = .3, fill = "#2c497f") + # plot CI
+  ylab("Bird species richness") +
+  xlab("Percent tree cover") +
+  ylim(0, 125) +
+  theme(text = element_text(size = 20, family="Tahoma"), 
+        # axis.text.x = element_text(size =25, colour = "black"),
+        # axis.text.y = element_text(size = 23, colour = "black"), 
+        axis.title.x = element_text(size = 22,
+                                    ## increase margin btwn axis title and text
+                                    margin = margin(t = 5, r = 0, b = 0, l = 0)),
+        axis.title.y = element_text(size = 22, 
+                                    ## increase margin btwn axis title and text
+                                    margin = margin(t = 0, r = 5, b = 0, l = 0)),
+        legend.position = "none",
+        # legend.title = element_text(size = 14),
+        #panel.border = element_rect(colour = "black", fill=NA, size = 1.1),
+        #legend.box.background = element_rect(colour = "black", size = 1)
+        legend.background = element_blank())
+
+
+# get side density plots
+richness.whinc.areapop.ua.sperr.plot <- ggMarginal(richness.whinc.areapop.ua.sperr.plot, type = "density", 
+           size = 9, ## change size of side density plots
+           fill = "#2c497f",
+           )  
+
+richness.whinc.areapop.ua.sperr.plot
+# ggsave("manuscript/figures/richness.whinc.areapop.ua.sperr.treecov.plot.tif", richness.whinc.areapop.ua.sperr.plot, width = 7, height = 7)
+```
+
+
+
+# 6. run fmd ~ spp richness mod
+```{r}
+# set up to rn spatial models and calc Moran's I
+# define neighboring polygons
+## produces for each polygon a list of all neighboring polygons
+### need this bc edges cross
+sf_use_s2(FALSE)
+
+# remove income NAs for moran.mc function to work on income mod residuals
+tract.EDA.dat.sp <- tract.EDA.dat.sp %>% 
+  filter(!is.na(HINC19Impute)) %>% 
+  filter(!is.na(MHLTH_CrudePrevWMean)) %>% 
+  filter(!is.na(sppRichness2020AllLists)) %>% 
+  filter(!is.na(treecovProp2020)) 
+
+tract.EDA.dat <- tract.EDA.dat %>% ## also remove nas for non spatial df
+  filter(!is.na(HINC19Impute)) %>% 
+  filter(!is.na(MHLTH_CrudePrevWMean)) %>% 
+  filter(!is.na(sppRichness2020AllLists)) %>% 
+  filter(!is.na(treecovProp2020)) 
+
+nb.changemods <- poly2nb(tract.EDA.dat.sp, queen=TRUE) ## function to get neighbors
+
+# assign weights to neighbors - assigning equal weights
+lw.changemods <- nb2listw(nb.changemods, style="W", zero.policy=TRUE)
+
+# calc Moran's I in intial data
+## I = 0.27314, p = 0.001
+# moran.mc(tract.EDA.dat.sp$sppRichness2020, 
+#          lw.changemods, nsim=999, alternative="greater",
+#          na.action = na.omit)
+
+## remove unnecessary spatial objects to save space
+rm(tract.EDA.dat.sp)
+rm(nb.changemods)
+
+## get scaled variables
+tract.EDA.dat$HINC19_scaled <- scale(tract.EDA.dat$HINC19, 
+                        center = T, scale = T)
+tract.EDA.dat$HINC19Impute_scaled <- scale(tract.EDA.dat$HINC19Impute, 
+                        center = T, scale = T)
+tract.EDA.dat$PWHITE20_scaled <- scale(tract.EDA.dat$PWHITE20, 
+                        center = T, scale = T)
+tract.EDA.dat$treecovProp2020_scaled <- scale(tract.EDA.dat$treecovProp2020, 
+                        center = T, scale = T)
+tract.EDA.dat$treecovPropChange00_20_scaled <- scale(tract.EDA.dat$treecovPropChange00_20, 
+                        center = T, scale = T)
+tract.EDA.dat$numChecklists2020AllLists_scaled <- scale(tract.EDA.dat$numChecklists2020AllLists, 
+                        center = T, scale = T)
+tract.EDA.dat$sppRichness2020AllLists_scaled <- scale(tract.EDA.dat$sppRichness2020AllLists, 
+                        center = T, scale = T)
+tract.EDA.dat$areaM2_scaled <- scale(tract.EDA.dat$areaM2, 
+                        center = T, scale = T)
+tract.EDA.dat$POPDEN20KM2_scaled <- scale(tract.EDA.dat$POPDEN20KM2, 
+                        center = T, scale = T)
+tract.EDA.dat$MHLTH_CrudePrevWMean_scaled <- scale(tract.EDA.dat$MHLTH_CrudePrevWMean, 
+                        center = T, scale = T)
+tract.EDA.dat$LSTchange00_20_scaled <- scale(tract.EDA.dat$LSTchange00_20, 
+                        center = T, scale = T)
+tract.EDA.dat$LST2000mean_scaled <- scale(tract.EDA.dat$LST2000mean, 
+                        center = T, scale = T)
+
+# --------------------------------------------------------
+
+# # run the spatial error model - LSTchange ~ treecov*income + treecov*whiteness 
+# ## 4.7 GB memory needed for filter with min 200 tracts per urban area - 57 urban areas
+# ## 
+# fmd.all.sperr <- errorsarlm(formula = MHLTH_CrudePrevWMean_scaled ~ sppRichness2020_scaled + 
+#                                         treecovProp2020_scaled + PWHITE20_scaled + 
+#                                         HINC19Impute_scaled + POPDEN20KM2_scaled, 
+#                            data = tract.EDA.dat, lw.changemods, zero.policy = T)
+# # fmd.sperr.rds <- readRDS("models/spatialErrorMods/fmd.sperr.rds") ## read in model
+# summary(fmd.sperr.rds)
+# 
+# # save mod
+# write_rds(fmd.all.sperr, "models/spatialErrorMods/fmd.sperr.rds") 
+# 
+# # calc Moran's I on model residuals - 
+# ## I = -0.057655, p = 0.999
+# moran.mc(resid(fmd.all.sperr), 
+#          lw.changemods, nsim=999, alternative="greater",
+#          na.action = na.omit)
+
+# --------------------------------------------------------
+
+# run the spatial error model - LSTchange ~ treecov*income + treecov*whiteness - WITH CITY
+## 4.7 GB memory needed for filter with min 200 tracts per urban area - 57 urban areas
+## spp richness sig neg, all other vars sig neg excep pop density sig pos
+## whiteness, income and pop density largest effect sizes, spp richness effect small
+fmd.all.ua.sperr <- errorsarlm(formula = MHLTH_CrudePrevWMean_scaled ~ sppRichness2020AllLists_scaled + 
+                                        treecovProp2020_scaled + PWHITE20_scaled + 
+                                        HINC19Impute_scaled + POPDEN20KM2_scaled +
+                                        NAMELSAD10, 
+                           data = tract.EDA.dat, lw.changemods, zero.policy = T)
+fmd.all.ua.sperr <- readRDS("models/spatialErrorMods/fmd.all.ua.sperr.rds") ## read in model
+summary(fmd.all.ua.sperr)
+
+# save mod (done)
+# write_rds(fmd.all.ua.sperr, "models/spatialErrorMods/fmd.all.ua.sperr.rds") 
+
+# calc Moran's I on model residuals - 
+## I = -0.032958, p = 0.999
+moran.mc(resid(fmd.all.ua.sperr), 
+         lw.changemods, nsim=999, alternative="greater",
+         na.action = na.omit)
+```
+
+# check residuals
+```{r}
+tract.EDA.dat$fmd_resid <- resid(fmd.all.ua.sperr)
+
+# tract.EDA.dat %>% 
+#   group_by(NAMELSAD10) %>% 
+#   summarize(fmd_resid = sum(fmd_resid)) %>% 
+#   arrange(sum_fmd_resid)
+
+# MHLTH_CrudePrevWMean ~ sppRichness2020AllLists + 
+#     treecovProp2020 + PWHITE20 + HINC19Impute + 
+#     POPDEN20KM2 + NAMELSAD10
+
+tract.EDA.dat %>% 
+  ggplot(aes(sppRichness2020AllLists, fmd_resid)) +
+  geom_point(alpha = 0.2) 
+  # xlim(0,10000)
+
+tract.EDA.dat %>% 
+  ggplot(aes(fmd_resid)) +
+  geom_histogram()
+```
+
+# 6. plot final fmd spatial error mod (marginal effect of spp richness)
+```{r}
+# read in model
+# fmd.all.ua.sperr <- readRDS("models/spatialErrorMods/fmd.all.ua.sperr.rds") ## read in model
+
+# MHLTH_CrudePrevWMean_scaled ~ sppRichness2020AllLists_scaled + 
+#     treecovProp2020_scaled + PWHITE20_scaled + HINC19Impute_scaled + 
+#     POPDEN20KM2_scaled + NAMELSAD10
+
+# plot marginal effect of spp richness
+
+## generate range of income values to use for model predictions
+sppRichness <- range(na.omit(tract.EDA.dat$sppRichness2020AllLists_scaled)) ## c(-2, 2) # def range of predictor in standard scale
+sppRichness <- seq(from = sppRichness[1],to = sppRichness[2], length.out = 200) ## dummy temp evenly spread across range
+
+## create dataframe with other variables in model - full range of var of interest for each city
+### set up dataframe for first city
+data=data.frame(sppRichness2020AllLists_scaled = sppRichness, ## set vals for vars of interest
+                 ## set values for other variables
+                 treecovProp2020_scaled = rep(mean(tract.EDA.dat$treecovProp2020_scaled, na.rm = T), length(sppRichness)),
+                 PWHITE20_scaled = rep(mean(tract.EDA.dat$PWHITE20_scaled, na.rm = T), length(sppRichness)),
+                 HINC19Impute_scaled = rep(mean(tract.EDA.dat$HINC19Impute_scaled, na.rm = T), length(sppRichness)),
+                 POPDEN20KM2_scaled = rep(mean(tract.EDA.dat$POPDEN20KM2_scaled, na.rm = T), length(sppRichness)),
+                 NAMELSAD10 = rep(unique(tract.EDA.dat$NAMELSAD10)[1], length(sppRichness)),
+                 MHLTH_CrudePrevWMean_scaled = rep(mean(tract.EDA.dat$MHLTH_CrudePrevWMean_scaled, 
+                                                          na.rm = T), length(sppRichness))) ## set up grid of values
+### append dataframes for the rest of the cities
+for (i in 2:length(unique(tract.EDA.dat$NAMELSAD10))) {
+  data <- rbind(data,
+                data.frame(sppRichness2020AllLists_scaled = sppRichness, ## set vals for vars of interest
+                 ## set values for other variables
+                 treecovProp2020_scaled = rep(mean(tract.EDA.dat$treecovProp2020_scaled, na.rm = T), length(sppRichness)),
+                 PWHITE20_scaled = rep(mean(tract.EDA.dat$PWHITE20_scaled, na.rm = T), length(sppRichness)),
+                 HINC19Impute_scaled = rep(mean(tract.EDA.dat$HINC19Impute_scaled, na.rm = T), length(sppRichness)),
+                 POPDEN20KM2_scaled = rep(mean(tract.EDA.dat$POPDEN20KM2_scaled, na.rm = T), length(sppRichness)),
+                 NAMELSAD10 = rep(unique(tract.EDA.dat$NAMELSAD10)[i], length(sppRichness)),
+                 MHLTH_CrudePrevWMean_scaled = rep(mean(tract.EDA.dat$MHLTH_CrudePrevWMean_scaled, 
+                                                          na.rm = T), length(sppRichness)))) ## set up grid of values
+}
+
+
+
+# for some reason code above results in NAMELSAD10 with 57 levels even though 
+# only 56 values - convert to character from factor to fix this
+data$NAMELSAD10 <- as.character(data$NAMELSAD10)
+
+# get model predictions for all cities
+pred.all <- predict(fmd.all.ua.sperr, newdata = data, lw = lw.changemods, pred.type = "TS")
+
+# join model predictions to data used to generate predictions
+data$pred <- pred.all[,1]
+
+# unscale variables
+data$sppRichness2020AllLists <- data$sppRichness2020AllLists_scaled*sd(tract.EDA.dat$sppRichness2020AllLists)+mean(tract.EDA.dat$sppRichness2020AllLists, na.rm = T)
+data$MHLTH_CrudePrevWMean <- data$pred*sd(tract.EDA.dat$MHLTH_CrudePrevWMean)+mean(tract.EDA.dat$MHLTH_CrudePrevWMean, na.rm = T)
+
+### calculate CI for scaled estimates and then unscale
+se = 0.0041370 ## using estimate standard error from income covariate
+data$plow <- (data$pred-2*sqrt(se))*sd(tract.EDA.dat$MHLTH_CrudePrevWMean)+mean(tract.EDA.dat$MHLTH_CrudePrevWMean, na.rm = T) ## calc lower CI
+data$phigh <- (data$pred +2*sqrt(se))*sd(tract.EDA.dat$MHLTH_CrudePrevWMean)+mean(tract.EDA.dat$MHLTH_CrudePrevWMean, na.rm = T) ## calc upper CI
+
+
+
+## create plot - plotting avg across all cities
+fmd.all.ua.sperr.plot <-
+  data %>%
+  # filter(NAMELSAD10 == "Omaha, NE--IA Urbanized Area") %>% 
+  # filter(NAMELSAD10 == "Los Angeles--Long Beach--Anaheim, CA Urbanized Area") %>% 
+  group_by(sppRichness2020AllLists) %>% 
+  summarize(MHLTH_CrudePrevWMean = mean(MHLTH_CrudePrevWMean),
+            plow = mean(plow),
+            phigh = mean(phigh)) %>% ## get avg across all cities
+  ggplot(aes((sppRichness2020AllLists), MHLTH_CrudePrevWMean)) + 
+  
+  ## plot raw data
+  geom_point(data = tract.EDA.dat, 
+             aes(sppRichness2020AllLists, MHLTH_CrudePrevWMean), color = "grey", alpha = 0.1) + 
+  #                color = exampleCity,
+  #                alpha = exampleCity,
+  #                shape = exampleCity)) +
+  # scale_color_manual(values = c("grey", "#b4392d")) +
+  # scale_alpha_manual(values = c(0.1, 0.7)) +
+  # scale_shape_manual(values = c(0, 1)) + 
+  
+  
+  # 10002b
+  # plot model predictions
+  geom_line(size = 1, color = "#6a4d71") + # overlay line
+  geom_ribbon(aes(ymin = (plow), ymax = (phigh)), 
+              linetype = 2, alpha = .3, fill = "#6a4d71") + # plot CI
+    
+  ylab("% Pop. experiencing frequent mental distress") +
+  xlab("Bird species richness") +
+  ylim(8, 28) +
+  theme(text = element_text(size = 20, family="Tahoma"), 
+        # axis.text.x = element_text(size =25, colour = "black"),
+        # axis.text.y = element_text(size = 23, colour = "black"), 
+        axis.title.x = element_text(size = 22,
+                                    ## increase margin btwn axis title and text
+                                    margin = margin(t = 5, r = 0, b = 0, l = 0)),
+        axis.title.y = element_text(size = 22, 
+                                    ## increase margin btwn axis title and text
+                                    margin = margin(t = 0, r = 5, b = 0, l = 0)),
+        legend.position = "none",
+        # legend.title = element_text(size = 14),
+        #panel.border = element_rect(colour = "black", fill=NA, size = 1.1),
+        #legend.box.background = element_rect(colour = "black", size = 1)
+        legend.background = element_blank())
+
+  
+# get side density plots
+fmd.all.ua.sperr.plot <- ggMarginal(fmd.all.ua.sperr.plot, type = "density", 
+           size = 9, ## change size of side density plots
+           fill = "#6a4d71",
+           )  
+  
+  
+fmd.all.ua.sperr.plot
+ggsave("manuscript/figures/fmd.all.ua.sperr.richness.plot.tif", fmd.all.ua.sperr.plot, width = 7, height = 7)
+```
+
+
+
+
+# 6. plot final fmd spatial error mod (marginal effect of whiteness)
+```{r}
+# --------------------------------------------------------
+
+# plot marginal effect of whiteness
+
+## generate range of income values to use for model predictions
+PWHITE <- range(na.omit(tract.EDA.dat$PWHITE20_scaled)) ## c(-2, 2) # def range of predictor in standard scale
+PWHITE <- seq(from = PWHITE[1],to = PWHITE[2], length.out = 200) ## dummy temp evenly spread across range
+
+## create dataframe with other variables in model - full range of var of interest for each city
+### set up dataframe for first city
+data=data.frame(PWHITE20_scaled = PWHITE, ## set vals for vars of interest
+                 ## set values for other variables
+                 treecovProp2020_scaled = rep(mean(tract.EDA.dat$treecovProp2020_scaled, na.rm = T), length(PWHITE)),
+                 HINC19Impute_scaled = rep(mean(tract.EDA.dat$HINC19Impute_scaled, na.rm = T), length(PWHITE)),
+                 sppRichness2020AllLists_scaled = rep(mean(tract.EDA.dat$sppRichness2020AllLists_scaled, na.rm = T), length(PWHITE)),
+                 POPDEN20KM2_scaled = rep(mean(tract.EDA.dat$POPDEN20KM2_scaled, na.rm = T), length(PWHITE)),
+                 NAMELSAD10 = rep(unique(tract.EDA.dat$NAMELSAD10)[1], length(PWHITE)),
+                 MHLTH_CrudePrevWMean_scaled = rep(mean(tract.EDA.dat$MHLTH_CrudePrevWMean_scaled, 
+                                                          na.rm = T), length(PWHITE))) ## set up grid of values
+### append dataframes for the rest of the cities
+for (i in 2:length(unique(tract.EDA.dat$NAMELSAD10))) {
+  data <- rbind(data,
+                data.frame(PWHITE20_scaled = PWHITE, ## set vals for vars of interest
+                 ## set values for other variables
+                 treecovProp2020_scaled = rep(mean(tract.EDA.dat$treecovProp2020_scaled, na.rm = T), length(PWHITE)),
+                 HINC19Impute_scaled = rep(mean(tract.EDA.dat$HINC19Impute_scaled, na.rm = T), length(PWHITE)),
+                 sppRichness2020AllLists_scaled = rep(mean(tract.EDA.dat$sppRichness2020AllLists_scaled, na.rm = T), length(PWHITE)),
+                 POPDEN20KM2_scaled = rep(mean(tract.EDA.dat$POPDEN20KM2_scaled, na.rm = T), length(PWHITE)),
+                 NAMELSAD10 = rep(unique(tract.EDA.dat$NAMELSAD10)[i], length(PWHITE)),
+                 MHLTH_CrudePrevWMean_scaled = rep(mean(tract.EDA.dat$MHLTH_CrudePrevWMean_scaled, 
+                                                          na.rm = T), length(PWHITE)))) ## set up grid of values
+}
+
+
+# for some reason code above results in NAMELSAD10 with 57 levels even though 
+# only 56 values - convert to character from factor to fix this
+data$NAMELSAD10 <- as.character(data$NAMELSAD10)
+
+# get model predictions for all cities
+pred.all <- predict(fmd.all.ua.sperr, newdata = data, lw = lw.changemods, pred.type = "TS")
+
+# join model predictions to data used to generate predictions
+data$pred <- pred.all[,1]
+
+# unscale variables
+data$PWHITE20 <- data$PWHITE20_scaled*sd(tract.EDA.dat$PWHITE20)+mean(tract.EDA.dat$PWHITE20, na.rm = T)
+data$MHLTH_CrudePrevWMean <- data$pred*sd(tract.EDA.dat$MHLTH_CrudePrevWMean)+mean(tract.EDA.dat$MHLTH_CrudePrevWMean, na.rm = T)
+
+### calculate CI for scaled estimates and then unscale
+se = 0.0081435 ## using estimate standard error from income covariate
+data$plow <- (data$pred-2*sqrt(se))*sd(tract.EDA.dat$MHLTH_CrudePrevWMean)+mean(tract.EDA.dat$MHLTH_CrudePrevWMean, na.rm = T) ## calc lower CI
+data$phigh <- (data$pred +2*sqrt(se))*sd(tract.EDA.dat$MHLTH_CrudePrevWMean)+mean(tract.EDA.dat$MHLTH_CrudePrevWMean, na.rm = T) ## calc upper CI
+
+## create plot - plotting avg across all cities
+fmd.all.ua.sperr.plot <- data %>%
+  # filter(NAMELSAD10 == "Omaha, NE--IA Urbanized Area") %>% 
+  # filter(NAMELSAD10 == "Los Angeles--Long Beach--Anaheim, CA Urbanized Area") %>% 
+  group_by(PWHITE20) %>% 
+  summarize(MHLTH_CrudePrevWMean = mean(MHLTH_CrudePrevWMean),
+            plow = mean(plow),
+            phigh = mean(phigh)) %>% ## get avg across all cities
+  ggplot(aes((PWHITE20*100), MHLTH_CrudePrevWMean)) + 
+  
+  
+  ## plot raw data
+  geom_point(data = tract.EDA.dat, 
+             aes(PWHITE20*100, MHLTH_CrudePrevWMean), color = "grey", alpha = 0.1) + 
+  #                color = exampleCity,
+  #                alpha = exampleCity,
+  #                shape = exampleCity)) +
+  # scale_color_manual(values = c("grey", "#b4392d")) +
+  # scale_alpha_manual(values = c(0.1, 0.7)) +
+  # scale_shape_manual(values = c(0, 1)) + 
+  
+  
+  # plot model predictions
+  geom_line(size = 1, color = "#6a4d71") + # overlay line
+  geom_ribbon(aes(ymin = (plow), ymax = (phigh)), 
+              linetype = 2, alpha = .3, fill = "#6a4d71") + # plot CI
+  
+  ylab("% Pop. experiencing frequent mental distress") +
+  xlab("Percent white population") +
+  ylim(8, 28) +
+  
+  # scale_y_continuous(breaks = seq(10, 20, by = 2)) +  
+  
+  theme(text = element_text(size = 20, family="Tahoma"), 
+        # axis.text.x = element_text(size =25, colour = "black"),
+        # axis.text.y = element_text(size = 23, colour = "black"), 
+        axis.title.x = element_text(size = 22,
+                                    ## increase margin btwn axis title and text
+                                    margin = margin(t = 5, r = 0, b = 0, l = 0)),
+        axis.title.y = element_text(size = 22, 
+                                    ## increase margin btwn axis title and text
+                                    margin = margin(t = 0, r = 5, b = 0, l = 0)),
+        legend.position = "none",
+        # legend.title = element_text(size = 14),
+        #panel.border = element_rect(colour = "black", fill=NA, size = 1.1),
+        #legend.box.background = element_rect(colour = "black", size = 1)
+        legend.background = element_blank())
+
+# get side density plots
+fmd.all.ua.sperr.plot <- ggMarginal(fmd.all.ua.sperr.plot, type = "density", 
+           size = 9, ## change size of side density plots
+           fill = "#6a4d71",
+           )  
+
+fmd.all.ua.sperr.plot
+ggsave("manuscript/figures/fmd.all.ua.sperr.pwhite.plot.tif", fmd.all.ua.sperr.plot, width = 7, height = 7)
+```
+
+# 6. plot final fmd spatial error mod (marginal effect of income)
+```{r}
+# --------------------------------------------------------
+
+# plot marginal effect of income
+
+## generate range of income values to use for model predictions
+HINC <- range(na.omit(tract.EDA.dat$HINC19Impute_scaled)) ## c(-2, 2) # def range of predictor in standard scale
+HINC <- seq(from = HINC[1],to = HINC[2], length.out = 200) ## dummy temp evenly spread across range
+
+## create dataframe with other variables in model - full range of var of interest for each city
+### set up dataframe for first city
+data=data.frame(HINC19Impute_scaled = HINC, ## set vals for vars of interest
+                 ## set values for other variables
+                 treecovProp2020_scaled = rep(mean(tract.EDA.dat$treecovProp2020_scaled, na.rm = T), length(HINC)),
+                 PWHITE20_scaled = rep(mean(tract.EDA.dat$PWHITE20_scaled, na.rm = T), length(HINC)),
+                 sppRichness2020AllLists_scaled = rep(mean(tract.EDA.dat$sppRichness2020AllLists_scaled, na.rm = T), length(HINC)),
+                 POPDEN20KM2_scaled = rep(mean(tract.EDA.dat$POPDEN20KM2_scaled, na.rm = T), length(HINC)),
+                 NAMELSAD10 = rep(unique(tract.EDA.dat$NAMELSAD10)[1], length(HINC)),
+                 MHLTH_CrudePrevWMean_scaled = rep(mean(tract.EDA.dat$MHLTH_CrudePrevWMean_scaled, 
+                                                          na.rm = T), length(HINC))) ## set up grid of values
+### append dataframes for the rest of the cities
+for (i in 2:length(unique(tract.EDA.dat$NAMELSAD10))) {
+  data <- rbind(data,
+                data.frame(HINC19Impute_scaled = HINC, ## set vals for vars of interest
+                 ## set values for other variables
+                 treecovProp2020_scaled = rep(mean(tract.EDA.dat$treecovProp2020_scaled, na.rm = T), length(HINC)),
+                 PWHITE20_scaled = rep(mean(tract.EDA.dat$PWHITE20_scaled, na.rm = T), length(HINC)),
+                 sppRichness2020AllLists_scaled = rep(mean(tract.EDA.dat$sppRichness2020AllLists_scaled, na.rm = T), length(HINC)),
+                 POPDEN20KM2_scaled = rep(mean(tract.EDA.dat$POPDEN20KM2_scaled, na.rm = T), length(HINC)),
+                 NAMELSAD10 = rep(unique(tract.EDA.dat$NAMELSAD10)[i], length(HINC)),
+                 MHLTH_CrudePrevWMean_scaled = rep(mean(tract.EDA.dat$MHLTH_CrudePrevWMean_scaled, 
+                                                          na.rm = T), length(HINC)))) ## set up grid of values
+}
+
+# for some reason code above results in NAMELSAD10 with 57 levels even though 
+# only 56 values - convert to character from factor to fix this
+data$NAMELSAD10 <- as.character(data$NAMELSAD10)
+
+# get model predictions for all cities
+pred.all <- predict(fmd.all.ua.sperr, newdata = data, lw = lw.changemods, pred.type = "TS")
+
+# join model predictions to data used to generate predictions
+data$pred <- pred.all[,1]
+
+# unscale variables
+data$HINC19Impute <- data$HINC19Impute_scaled*sd(tract.EDA.dat$HINC19Impute)+mean(tract.EDA.dat$HINC19Impute, na.rm = T)
+data$MHLTH_CrudePrevWMean <- data$pred*sd(tract.EDA.dat$MHLTH_CrudePrevWMean)+mean(tract.EDA.dat$MHLTH_CrudePrevWMean, na.rm = T)
+
+### calculate CI for scaled estimates and then unscale
+se = 0.0061461 ## using estimate standard error from income covariate
+data$plow <- (data$pred-2*sqrt(se))*sd(tract.EDA.dat$MHLTH_CrudePrevWMean)+mean(tract.EDA.dat$MHLTH_CrudePrevWMean, na.rm = T) ## calc lower CI
+data$phigh <- (data$pred +2*sqrt(se))*sd(tract.EDA.dat$MHLTH_CrudePrevWMean)+mean(tract.EDA.dat$MHLTH_CrudePrevWMean, na.rm = T) ## calc upper CI
+
+## create plot - plotting avg across all cities
+fmd.all.ua.sperr.plot <-
+  data %>%
+  # filter(NAMELSAD10 == "Omaha, NE--IA Urbanized Area") %>% 
+  # filter(NAMELSAD10 == "Los Angeles--Long Beach--Anaheim, CA Urbanized Area") %>% 
+  group_by(HINC19Impute) %>% 
+  summarize(MHLTH_CrudePrevWMean = mean(MHLTH_CrudePrevWMean),
+            plow = mean(plow),
+            phigh = mean(phigh)) %>% ## get avg across all cities
+  ggplot(aes(HINC19Impute, MHLTH_CrudePrevWMean)) + 
+  
+  ## plot raw data
+  geom_point(data = tract.EDA.dat, 
+             aes(HINC19Impute, MHLTH_CrudePrevWMean), color = "grey", alpha = 0.1) + 
+  #                color = exampleCity,
+  #                alpha = exampleCity,
+  #                shape = exampleCity)) +
+  # scale_color_manual(values = c("grey", "#b4392d")) +
+  # scale_alpha_manual(values = c(0.1, 0.7)) +
+  # scale_shape_manual(values = c(0, 1)) + 
+  
+  # plot model predictions
+  geom_line(size = 1, color = "#6a4d71") + # overlay line
+  geom_ribbon(aes(ymin = (plow), ymax = (phigh)), 
+              linetype = 2, alpha = .3, fill = "#6a4d71") + # plot CI
+  
+  ylab("% Pop. experiencing frequent mental distress") +
+  xlab("Median Household Income (USD)") +
+    
+  ylim(8, 28) +
+  
+  # scale_y_continuous(breaks = seq(10, 20, by = 2)) +
+  scale_x_continuous(labels = scales::comma) +
+
+  
+  theme(text = element_text(size = 20, family="Tahoma"), 
+        # axis.text.x = element_text(size =25, colour = "black"),
+        # axis.text.y = element_text(size = 23, colour = "black"), 
+        axis.title.x = element_text(size = 22,
+                                    ## increase margin btwn axis title and text
+                                    margin = margin(t = 5, r = 0, b = 0, l = 0)),
+        axis.title.y = element_text(size = 22, 
+                                    ## increase margin btwn axis title and text
+                                    margin = margin(t = 0, r = 5, b = 0, l = 0)),
+        legend.position = "none",
+        # legend.title = element_text(size = 14),
+        #panel.border = element_rect(colour = "black", fill=NA, size = 1.1),
+        #legend.box.background = element_rect(colour = "black", size = 1)
+        legend.background = element_blank())
+
+  
+# get side density plots
+fmd.all.ua.sperr.plot <- ggMarginal(fmd.all.ua.sperr.plot, type = "density", 
+           size = 9, ## change size of side density plots
+           fill = "#6a4d71",
+           )  
+  
+fmd.all.ua.sperr.plot
+
+ggsave("manuscript/figures/fmd.all.ua.sperr.income.plot.tif", fmd.all.ua.sperr.plot, width = 7, height = 7)
+```
+
+
+# 6. plot final fmd spatial error mod (marginal effect of tree cover)
+```{r}
+# --------------------------------------------------------
+
+# plot marginal effect of tree cover
+
+## generate range of income values to use for model predictions
+treecov <- range(na.omit(tract.EDA.dat$treecovProp2020_scaled)) ## c(-2, 2) # def range of predictor in standard scale
+treecov <- seq(from = treecov[1],to = treecov[2], length.out = 200) ## dummy temp evenly spread across range
+
+## create dataframe with other variables in model - full range of var of interest for each city
+### set up dataframe for first city
+data=data.frame(treecovProp2020_scaled = treecov, ## set vals for vars of interest
+                 ## set values for other variables
+                 HINC19Impute_scaled = rep(mean(tract.EDA.dat$HINC19Impute_scaled, na.rm = T), length(treecov)),
+                 PWHITE20_scaled = rep(mean(tract.EDA.dat$PWHITE20_scaled, na.rm = T), length(treecov)),
+                 sppRichness2020AllLists_scaled = rep(mean(tract.EDA.dat$sppRichness2020AllLists_scaled, na.rm = T), length(treecov)),
+                 POPDEN20KM2_scaled = rep(mean(tract.EDA.dat$POPDEN20KM2_scaled, na.rm = T), length(treecov)),
+                 NAMELSAD10 = rep(unique(tract.EDA.dat$NAMELSAD10)[1], length(treecov)),
+                 MHLTH_CrudePrevWMean_scaled = rep(mean(tract.EDA.dat$MHLTH_CrudePrevWMean_scaled, 
+                                                          na.rm = T), length(treecov))) ## set up grid of values
+### append dataframes for the rest of the cities
+for (i in 2:length(unique(tract.EDA.dat$NAMELSAD10))) {
+  data <- rbind(data,
+                data.frame(treecovProp2020_scaled = treecov, ## set vals for vars of interest
+                 ## set values for other variables
+                 HINC19Impute_scaled = rep(mean(tract.EDA.dat$HINC19Impute_scaled, na.rm = T), length(treecov)),
+                 PWHITE20_scaled = rep(mean(tract.EDA.dat$PWHITE20_scaled, na.rm = T), length(treecov)),
+                 sppRichness2020AllLists_scaled = rep(mean(tract.EDA.dat$sppRichness2020AllLists_scaled, na.rm = T), length(treecov)),
+                 POPDEN20KM2_scaled = rep(mean(tract.EDA.dat$POPDEN20KM2_scaled, na.rm = T), length(treecov)),
+                 NAMELSAD10 = rep(unique(tract.EDA.dat$NAMELSAD10)[i], length(treecov)),
+                 MHLTH_CrudePrevWMean_scaled = rep(mean(tract.EDA.dat$MHLTH_CrudePrevWMean_scaled, 
+                                                          na.rm = T), length(treecov)))) ## set up grid of values
+}
+
+
+
+# for some reason code above results in NAMELSAD10 with 57 levels even though 
+# only 56 values - convert to character from factor to fix this
+data$NAMELSAD10 <- as.character(data$NAMELSAD10)
+
+# get model predictions for all cities
+pred.all <- predict(fmd.all.ua.sperr, newdata = data, lw = lw.changemods, pred.type = "TS")
+
+# join model predictions to data used to generate predictions
+data$pred <- pred.all[,1]
+
+# unscale variables
+data$treecovProp2020 <- data$treecovProp2020_scaled*sd(tract.EDA.dat$treecovProp2020)+mean(tract.EDA.dat$treecovProp2020, na.rm = T)
+data$MHLTH_CrudePrevWMean <- data$pred*sd(tract.EDA.dat$MHLTH_CrudePrevWMean)+mean(tract.EDA.dat$MHLTH_CrudePrevWMean, na.rm = T)
+
+### calculate CI for scaled estimates and then unscale
+se = 0.0061461 ## using estimate standard error from income covariate
+data$plow <- (data$pred-2*sqrt(se))*sd(tract.EDA.dat$MHLTH_CrudePrevWMean)+mean(tract.EDA.dat$MHLTH_CrudePrevWMean, na.rm = T) ## calc lower CI
+data$phigh <- (data$pred +2*sqrt(se))*sd(tract.EDA.dat$MHLTH_CrudePrevWMean)+mean(tract.EDA.dat$MHLTH_CrudePrevWMean, na.rm = T) ## calc upper CI
+
+## create plot - plotting avg across all cities
+fmd.all.ua.sperr.plot <- data %>%
+  # filter(NAMELSAD10 == "Omaha, NE--IA Urbanized Area") %>% 
+  # filter(NAMELSAD10 == "Los Angeles--Long Beach--Anaheim, CA Urbanized Area") %>% 
+  group_by(treecovProp2020) %>% 
+  summarize(MHLTH_CrudePrevWMean = mean(MHLTH_CrudePrevWMean),
+            plow = mean(plow),
+            phigh = mean(phigh)) %>% ## get avg across all cities
+  ggplot(aes((treecovProp2020*100), MHLTH_CrudePrevWMean)) + 
+  
+  ## plot raw data
+  geom_point(data = tract.EDA.dat, 
+             aes(treecovProp2020*100, MHLTH_CrudePrevWMean), color = "grey", alpha = 0.1) + 
+  #                color = exampleCity,
+  #                alpha = exampleCity,
+  #                shape = exampleCity)) +
+  # scale_color_manual(values = c("grey", "#b4392d")) +
+  # scale_alpha_manual(values = c(0.1, 0.7)) +
+  # scale_shape_manual(values = c(0, 1)) + 
+  
+  # plot model predictions
+  geom_line(size = 1, color = "#95809a") + # overlay line
+  geom_ribbon(aes(ymin = (plow), ymax = (phigh)), 
+              linetype = 2, alpha = .3, fill = "#95809a") + # plot CI
+  
+  ylab("% Pop. experiencing frequent mental distress") +
+  xlab("Percent tree cover") +
+  ylim(8, 28) +
+  theme(text = element_text(size = 20, family="Tahoma"), 
+        # axis.text.x = element_text(size =25, colour = "black"),
+        # axis.text.y = element_text(size = 23, colour = "black"), 
+        axis.title.x = element_text(size = 22,
+                                    ## increase margin btwn axis title and text
+                                    margin = margin(t = 5, r = 0, b = 0, l = 0)),
+        axis.title.y = element_text(size = 22, 
+                                    ## increase margin btwn axis title and text
+                                    margin = margin(t = 0, r = 5, b = 0, l = 0)),
+        legend.position = "none",
+        # legend.title = element_text(size = 14),
+        #panel.border = element_rect(colour = "black", fill=NA, size = 1.1),
+        #legend.box.background = element_rect(colour = "black", size = 1)
+        legend.background = element_blank())
+
+# get side density plots
+fmd.all.ua.sperr.plot <- ggMarginal(fmd.all.ua.sperr.plot, type = "density", 
+           size = 9, ## change size of side density plots
+           fill = "#6a4d71",
+           )  
+
+fmd.all.ua.sperr.plot
+
+ggsave("manuscript/figures/fmd.all.ua.sperr.treecov.plot.tif", fmd.all.ua.sperr.plot, width = 7, height = 7)
+```
+
+
+
+
+
+
+#--------------------------------------------------------------------
+
+# INEQUITY CHANGE (MULTIYEAR) MODELS
+
+# 2. run tree cover inequity change model
+
+```{r}
+multiyear.tract.EDA.dat <- multiyear.tract.EDA.dat %>% 
+  filter(!is.na(HINC)) %>% 
+  filter(!is.na(treecovProp)) %>% 
+  # only keep tracts with 2000 and 2020 data
+  group_by(GEOID) %>% 
+  mutate(GEOIDcount = n()) %>% 
+  ungroup() %>% 
+  filter(GEOIDcount > 1) %>% 
+  dplyr::select(!GEOIDcount)
+
+multiyear.tract.EDA.dat.sp <- multiyear.tract.EDA.dat.sp %>% 
+  filter(!is.na(HINC)) %>% 
+  filter(!is.na(treecovProp)) %>% 
+  # only keep tracts with 2000 and 2020 data
+  group_by(GEOID) %>% 
+  mutate(GEOIDcount = n()) %>% 
+  ungroup() %>% 
+  filter(GEOIDcount > 1) %>% 
+  dplyr::select(!GEOIDcount)
+
+# set up to rn spatial models and calc Moran's I
+# define neighboring polygons
+## produces for each polygon a list of all neighboring polygons
+### need this bc edges cross
+sf_use_s2(FALSE)
+
+nb.changemods <- poly2nb(multiyear.tract.EDA.dat.sp, queen=TRUE) ## function to get neighbors
+
+
+# check neighbors
+## exact same tract considered as "neighbor" to capture correlation structure
+# multiyear.tract.EDA.dat %>% ## look at which are obs from the same tract
+#   mutate(rowid = row_number()) %>% 
+#   arrange(GEOID)
+# 
+# nb.changemods[13773]
+# nb.changemods[48688]
+#  
+# nb.changemods[4412]
+# nb.changemods[39327]
+
+# assign weights to neighbors - assigning equal weights
+lw.changemods <- nb2listw(nb.changemods, style="W", zero.policy=TRUE)
+
+## get scaled variables
+multiyear.tract.EDA.dat$treecovProp_scaled <- scale(multiyear.tract.EDA.dat$treecovProp, 
+                                                    center = T, scale = T)
+multiyear.tract.EDA.dat$PWHITE_scaled <- scale(multiyear.tract.EDA.dat$PWHITE, 
+                                               center = T, scale = T)
+multiyear.tract.EDA.dat$HINC_scaled <- scale(multiyear.tract.EDA.dat$HINC, 
+                                             center = T, scale = T)
+multiyear.tract.EDA.dat$POPDEN_scaled <- scale(multiyear.tract.EDA.dat$POPDEN, 
+                                             center = T, scale = T)
+
+# only keep necessary variables in dataframe
+multiyear.tract.EDA.dat <- multiyear.tract.EDA.dat %>% 
+  dplyr::select(treecovProp, POPDEN_scaled, HINC_scaled, PWHITE_scaled,
+                year, NAMELSAD10)
+
+# remove to save space
+rm(nb.changemods)
+rm(multiyear.tract.EDA.dat.sp)
+
+#######################################################
+
+treecov.multiyear.whinc.ua.sperr <- errorsarlm(formula = treecovProp ~ POPDEN_scaled +
+                                                 HINC_scaled*year + PWHITE_scaled*year + NAMELSAD10, 
+                                               data = multiyear.tract.EDA.dat, lw.changemods, zero.policy = T)
+treecov.multiyear.whinc.ua.sperr <- readRDS("C:/Users/User/Desktop/GreenInequityLocalDisk/models/spatialErrorMods/treecov.multiyear.whinc.ua.sperr.67cities.rds") ## read in model
+summary(treecov.multiyear.whinc.ua.sperr)
+
+
+
+# save mod (done)
+# write_rds(treecov.multiyear.whinc.ua.sperr, "C:/Users/User/Desktop/GreenInequityLocalDisk/models/spatialErrorMods/treecov.multiyear.whinc.ua.sperr.67cities.rds")
+
+# calc Moran's I on model residuals - all good
+## I = -0.023951, p = 0.999
+moran.mc(resid(treecov.multiyear.whinc.ua.sperr), 
+         lw.changemods, nsim=999, alternative="greater",
+         na.action = na.omit)
+
+# change in income inequity
+## 2000: 0.00849310; 2020: 0.00849310+0.00487705=0.01337015 - increase by factor of 1.574237
+# change in race inequity
+## 2000: -0.00787263; 2020: -0.00787263+0.02881152=0.02093889 - increase by factor of 3.659707
+```
+
+```{r}
+length(resid(treecov.multiyear.whinc.ua.sperr))
+```
+# check residuals
+```{r}
+multiyear.tract.EDA.dat$treecovmultiyear_resid <- resid(treecov.multiyear.whinc.ua.sperr)
+
+# tract.EDA.dat %>% 
+#   group_by(NAMELSAD10) %>% 
+#   summarize(treecovmultiyear_resid = sum(treecovmultiyear_resid)) %>% 
+#   arrange(sum_treecovmultiyear_resid)
+
+# treecovProp ~ POPDEN + HINC*year + PWHITE*year + NAMELSAD10
+
+
+multiyear.tract.EDA.dat %>% 
+  ggplot(aes(HINC, treecovmultiyear_resid)) +
+  geom_point(alpha = 0.2) 
+  # xlim(0,10000)
+
+multiyear.tract.EDA.dat %>% 
+  ggplot(aes(treecovmultiyear_resid)) +
+  geom_histogram()
+```
+
+# 2.1 plot tree cover inequity change model (income*year)
+```{r}
+# read in model
+# treecov.multiyear.whinc.ua.sperr <- readRDS("C:/Users/User/Desktop/GreenInequityLocalDisk/models/spatialErrorMods/treecov.multiyear.whinc.ua.sperr.67cities.rds") ## read in model
+
+# treecovProp_scaled ~ POPDEN_scaled + HINC*year + PWHITE_scaled*year + NAMELSAD10
+
+# plot interaction between income and year
+
+## generate range of income values to use for model predictions
+HINC <- range(na.omit(multiyear.tract.EDA.dat$HINC_scaled)) ## c(-2, 2) # def range of predictor in standard scale
+HINC <- seq(from = HINC[1],to = HINC[2], length.out = 200) ## dummy temp evenly spread across range
+
+## create dataframe with other variables in model - full range of var of interest for each city
+### set up dataframe for first city
+data=data.frame(HINC_scaled = c(HINC, HINC), ## set vals for vars of interest
+                 ## set values for other variables
+                 PWHITE_scaled = rep(mean(multiyear.tract.EDA.dat$PWHITE_scaled, na.rm = T), length(HINC*2)),
+                 year = as.factor(c(rep("2000", length(HINC)), rep("2020", length(HINC)))),
+                 NAMELSAD10 = rep(unique(multiyear.tract.EDA.dat$NAMELSAD10)[1], length(HINC*2)),
+                 POPDEN_scaled = rep(mean(multiyear.tract.EDA.dat$POPDEN_scaled, 
+                                                          na.rm = T), length(HINC*2))) ## set up grid of values
+### append dataframes for the rest of the cities
+for (i in 2:length(unique(tract.EDA.dat$NAMELSAD10))) {
+  data <- rbind(data,
+                data.frame(HINC_scaled = c(HINC, HINC), ## set vals for vars of interest
+                 ## set values for other variables
+                 PWHITE_scaled = rep(mean(multiyear.tract.EDA.dat$PWHITE_scaled, na.rm = T), length(HINC*2)),
+                 year = as.factor(c(rep("2000", length(HINC)), rep("2020", length(HINC)))),
+                 NAMELSAD10 = rep(unique(multiyear.tract.EDA.dat$NAMELSAD10)[i], length(HINC*2)),
+                 POPDEN_scaled = rep(mean(multiyear.tract.EDA.dat$POPDEN_scaled, 
+                                                          na.rm = T), length(HINC*2)))) ## set up grid of values
+}
+
+
+
+# for some reason code above results in NAMELSAD10 with 57 levels even though 
+# only 56 values - convert to character from factor to fix this
+data$NAMELSAD10 <- as.character(data$NAMELSAD10)
+
+n_distinct(data$NAMELSAD10)
+
+# get model predictions for all cities
+pred.all <- predict(treecov.multiyear.whinc.ua.sperr, newdata = data, lw = lw.changemods, pred.type = "TS")
+
+# join model predictions to data used to generate predictions
+data$pred <- pred.all[,1]
+
+# unscale variables
+data$HINC <- data$HINC_scaled*sd(multiyear.tract.EDA.dat$HINC)+mean(multiyear.tract.EDA.dat$HINC, na.rm = T)
+# data$treecovProp <- data$pred*sd(multiyear.tract.EDA.dat$treecovProp)+mean(multiyear.tract.EDA.dat$treecovProp, na.rm = T)
+
+### calculate CI for scaled estimates and then unscale
+se = 0.00060661+0.00046276+0.00047785 ## using estimate standard error from whiteness covariate + year covariate + whiteness:year covariate
+data$plow <- (data$pred-2*sqrt(se))
+# *sd(multiyear.tract.EDA.dat$treecovProp)+mean(multiyear.tract.EDA.dat$treecovProp, na.rm = T) ## calc lower CI
+data$phigh <- (data$pred +2*sqrt(se))
+# *sd(multiyear.tract.EDA.dat$treecovProp)+mean(multiyear.tract.EDA.dat$treecovProp, na.rm = T) ## calc upper CI
+
+
+#-------------------------------------------------------
+
+## create plot - plotting for Omaha
+treecov.multiyear.whinc.ua.sperr.plot <-
+data %>%
+  # filter(NAMELSAD10 == "Omaha, NE--IA Urbanized Area") %>% 
+  # filter(NAMELSAD10 == "Los Angeles--Long Beach--Anaheim, CA Urbanized Area") %>% 
+  group_by(HINC, year) %>% 
+  summarize(predWMean = mean(pred),
+            plow = mean(plow),
+            phigh = mean(phigh)) %>% ## get avg across all cities
+    
+  ggplot(aes((HINC), (predWMean*100), color = year, fill = year)) + 
+  
+  
+  # ggplot(aes((HINC), (pred*100), color = year, fill = year)) + 
+  
+  ## plot raw data
+  geom_point(data = multiyear.tract.EDA.dat, 
+             aes(HINC, treecovProp*100, color = year, alpha = year),
+             # alpha = 0.07,
+             shape = 1) + 
+  #                color = exampleCity,
+  #                alpha = exampleCity,
+  #                shape = exampleCity)) +
+  # scale_color_manual(values = c("grey", "#b4392d")) +
+  # scale_shape_manual(values = c(0, 1)) + 
+  scale_alpha_manual(values = c(0.13, 0.07)) +
+
+  # plot model predictions
+  geom_line(size = 1) + # overlay line
+  geom_ribbon(aes(ymin = ((plow*100)), ymax = ((phigh*100))), 
+              linetype = 2, alpha = .3) + # plot CI
+  
+  ylab("Percent tree cover") +
+  xlab("Median household income (USD)") +
+
+  scale_fill_manual("Year", aes(breaks = year), 
+                    values = c("#63402c", "#2f5a24")) +
+  scale_color_manual("Year", aes(breaks = year), 
+                    values = c("#63402c", "#2f5a24")) +
+  
+  ylim(0, 65) +
+  
+  ## get commas in x axis labels and prevent scientific notation
+  scale_x_continuous(labels = scales::comma) +
+  
+  theme(text = element_text(size = 20, family="Tahoma"), 
+        # axis.text.x = element_text(size =25, colour = "black"),
+        # axis.text.y = element_text(size = 23, colour = "black"), 
+        axis.title.x = element_text(size = 22,
+                                    ## increase margin btwn axis title and text
+                                    margin = margin(t = 5, r = 0, b = 0, l = 0)),
+        axis.title.y = element_text(size = 22, 
+                                    ## increase margin btwn axis title and text
+                                    margin = margin(t = 0, r = 5, b = 0, l = 0)),
+        legend.position = "none",
+        # legend.title = element_text(size = 14),
+        #panel.border = element_rect(colour = "black", fill=NA, size = 1.1),
+        #legend.box.background = element_rect(colour = "black", size = 1)
+        legend.background = element_blank())
+
+
+# get side density plots
+treecov.multiyear.whinc.ua.sperr.plot <-
+  ggMarginal(treecov.multiyear.whinc.ua.sperr.plot, type = "density", 
+           size = 9, ## change size of side density plots
+           groupColour = T,
+           groupFill = T ## fill density plots by year (set by original plot params)
+           ) 
+treecov.multiyear.whinc.ua.sperr.plot
+
+ggsave("manuscript/figures/treecov.multiyear.whinc.ua.sperr.income.plot.tif", treecov.multiyear.whinc.ua.sperr.plot, width = 7, height = 7)
+```
+
+
+
+# 2.1 plot tree cover inequity change model (whiteness*year)
+```{r}
+# ------------------------------------------------------------------
+
+# treecovProp_scaled ~ POPDEN_scaled + HINC*year + PWHITE_scaled*year + NAMELSAD10
+
+# plot interaction between whiteness and year
+
+## generate range of income values to use for model predictions
+PWHITE <- range(na.omit(multiyear.tract.EDA.dat$PWHITE_scaled)) ## c(-2, 2) # def range of predictor in standard scale
+PWHITE <- seq(from = PWHITE[1],to = PWHITE[2], length.out = 200) ## dummy temp evenly spread across range
+
+## create dataframe with other variables in model - full range of var of interest for each city
+### set up dataframe for first city
+data=data.frame(PWHITE_scaled = c(PWHITE, PWHITE), ## set vals for vars of interest
+                 ## set values for other variables
+                 HINC_scaled = rep(mean(multiyear.tract.EDA.dat$HINC_scaled, na.rm = T), length(PWHITE*2)),
+                 year = as.factor(c(rep("2000", length(PWHITE)), rep("2020", length(PWHITE)))),
+                 NAMELSAD10 = rep(unique(multiyear.tract.EDA.dat$NAMELSAD10)[1], length(PWHITE*2)),
+                 POPDEN_scaled = rep(mean(multiyear.tract.EDA.dat$POPDEN_scaled, 
+                                                          na.rm = T), length(PWHITE*2))) ## set up grid of values
+### append dataframes for the rest of the cities
+for (i in 2:length(unique(tract.EDA.dat$NAMELSAD10))) {
+  data <- rbind(data,
+                data.frame(PWHITE_scaled = c(PWHITE, PWHITE), ## set vals for vars of interest
+                 ## set values for other variables
+                 HINC_scaled = rep(mean(multiyear.tract.EDA.dat$HINC_scaled, na.rm = T), length(PWHITE*2)),
+                 year = as.factor(c(rep("2000", length(PWHITE)), rep("2020", length(PWHITE)))),
+                 NAMELSAD10 = rep(unique(multiyear.tract.EDA.dat$NAMELSAD10)[i], length(PWHITE*2)),
+                 POPDEN_scaled = rep(mean(multiyear.tract.EDA.dat$POPDEN_scaled, 
+                                                          na.rm = T), length(PWHITE*2)))) ## set up grid of values
+}
+
+
+
+# for some reason code above results in NAMELSAD10 with 57 levels even though 
+# only 56 values - convert to character from factor to fix this
+data$NAMELSAD10 <- as.character(data$NAMELSAD10)
+
+# get model predictions for all cities
+pred.all <- predict(treecov.multiyear.whinc.ua.sperr, newdata = data, lw = lw.changemods, pred.type = "TS")
+
+# join model predictions to data used to generate predictions
+data$pred <- pred.all[,1]
+
+# unscale variables
+data$PWHITE <- data$PWHITE_scaled*sd(multiyear.tract.EDA.dat$PWHITE)+mean(multiyear.tract.EDA.dat$PWHITE, na.rm = T)
+
+### calculate CI for scaled estimates and then unscale
+se = 0.00060661+0.00046276+0.00047785   ## using estimate standard error from pwhite covariate + year +  pwhite:year covariate
+data$plow <- (data$pred-2*sqrt(se))
+# *sd(multiyear.tract.EDA.dat$treecovProp)+mean(multiyear.tract.EDA.dat$treecovProp, na.rm = T) ## calc lower CI
+data$phigh <- (data$pred +2*sqrt(se))
+# *sd(multiyear.tract.EDA.dat$treecovProp)+mean(multiyear.tract.EDA.dat$treecovProp, na.rm = T) ## calc upper CI
+
+## create plot - plotting for Omaha
+treecov.multiyear.whinc.ua.sperr.plot <-
+data %>%
+  # filter(NAMELSAD10 == "Omaha, NE--IA Urbanized Area") %>% 
+  # filter(NAMELSAD10 == "Los Angeles--Long Beach--Anaheim, CA Urbanized Area") %>% 
+  group_by(PWHITE, year) %>% 
+  summarize(predWMean = mean(pred),
+            plow = mean(plow),
+            phigh = mean(phigh)) %>% ## get avg across all cities
+    
+  ggplot(aes((PWHITE*100), (predWMean*100), color = year, fill = year)) + 
+ 
+  
+  ## plot raw data
+  geom_point(data = multiyear.tract.EDA.dat, 
+             aes(PWHITE*100, treecovProp*100, color = year), 
+             alpha = 0.07,
+             shape = 1) + 
+  #                color = exampleCity,
+  #                alpha = exampleCity,
+  #                shape = exampleCity)) +
+  # scale_color_manual(values = c("grey", "#b4392d")) +
+  # scale_shape_manual(values = c(0, 1)) + 
+  # scale_alpha_manual(values = c(0.2, 0.1)) +
+  
+  # plot model predictions
+  geom_line(size = 1) + # overlay line
+  geom_ribbon(aes(ymin = ((plow*100)), ymax = ((phigh*100))), 
+              linetype = 2, alpha = .3) + # plot CI
+  
+  ylab("Percent tree cover") +
+  xlab("Percent white population") +
+  
+  scale_fill_manual("Year", aes(breaks = year), 
+                    values = c("#63402c", "#2f5a24")) +
+  scale_color_manual("Year", aes(breaks = year), 
+                    values = c("#63402c", "#2f5a24")) +
+  
+  ylim(0, 65) +
+  
+  ## get commas in x axis labels and prevent scientific notation
+  scale_x_continuous(labels = scales::comma) +
+  
+  theme(text = element_text(size = 20, family="Tahoma"), 
+        # axis.text.x = element_text(size =25, colour = "black"),
+        # axis.text.y = element_text(size = 23, colour = "black"), 
+        axis.title.x = element_text(size = 22,
+                                    ## increase margin btwn axis title and text
+                                    margin = margin(t = 5, r = 0, b = 0, l = 0)),
+        axis.title.y = element_text(size = 22, 
+                                    ## increase margin btwn axis title and text
+                                    margin = margin(t = 0, r = 5, b = 0, l = 0)),
+        legend.position = "none",
+        # legend.title = element_text(size = 14),
+        #panel.border = element_rect(colour = "black", fill=NA, size = 1.1),
+        #legend.box.background = element_rect(colour = "black", size = 1)
+        legend.background = element_blank())
+
+# get side density plots
+treecov.multiyear.whinc.ua.sperr.plot <-
+  ggMarginal(treecov.multiyear.whinc.ua.sperr.plot, type = "density", 
+           size = 9, ## change size of side density plots
+           groupColour = T,
+           groupFill = T ## fill density plots by year (set by original plot params)
+           )  
+
+treecov.multiyear.whinc.ua.sperr.plot
+ggsave("manuscript/figures/treecov.multiyear.whinc.ua.sperr.pwhite.plot.tif", treecov.multiyear.whinc.ua.sperr.plot, width = 7, height = 7)
+```
+
+
+
+
+# 4.1 run LST inequity mod
+```{r}
+multiyear.tract.EDA.dat <- multiyear.tract.EDA.dat %>% 
+  filter(!is.na(HINC)) %>% 
+  filter(!is.na(LST)) %>% 
+  # only keep tracts with 2000 and 2020 data
+  group_by(GEOID) %>% 
+  mutate(GEOIDcount = n()) %>% 
+  ungroup() %>% 
+  filter(GEOIDcount > 1) %>% 
+  dplyr::select(!GEOIDcount)
+
+multiyear.tract.EDA.dat.sp <- multiyear.tract.EDA.dat.sp %>% 
+  filter(!is.na(HINC)) %>% 
+  filter(!is.na(LST)) %>% 
+  # only keep tracts with 2000 and 2020 data
+  group_by(GEOID) %>% 
+  mutate(GEOIDcount = n()) %>% 
+  ungroup() %>% 
+  filter(GEOIDcount > 1) %>% 
+  dplyr::select(!GEOIDcount)
+
+# set up to run spatial models and calc Moran's I
+# define neighboring polygons
+## produces for each polygon a list of all neighboring polygons
+### need this bc edges cross
+sf_use_s2(FALSE)
+
+nb.changemods <- poly2nb(multiyear.tract.EDA.dat.sp, queen=TRUE) ## function to get neighbors
+
+# check neighbors
+## exact same tract considered as "neighbor" to capture correlation structure
+# multiyear.tract.EDA.dat %>% ## look at which are obs from the same tract
+#   mutate(rowid = row_number()) %>% 
+#   arrange(GEOID)
+# 
+# nb.changemods[13773]
+# nb.changemods[48688]
+#  
+# nb.changemods[4412]
+# nb.changemods[39327]
+
+# assign weights to neighbors - assigning equal weights
+lw.changemods <- nb2listw(nb.changemods, style="W", zero.policy=TRUE)
+
+## get scaled variables
+multiyear.tract.EDA.dat$LST_scaled <- scale(multiyear.tract.EDA.dat$LST, 
+                                                    center = T, scale = T)
+multiyear.tract.EDA.dat$PWHITE_scaled <- scale(multiyear.tract.EDA.dat$PWHITE, 
+                                               center = T, scale = T)
+multiyear.tract.EDA.dat$HINC_scaled <- scale(multiyear.tract.EDA.dat$HINC, 
+                                             center = T, scale = T)
+multiyear.tract.EDA.dat$POPDEN_scaled <- scale(multiyear.tract.EDA.dat$POPDEN, 
+                                             center = T, scale = T)
+
+# only keep necessary variables in dataframe
+multiyear.tract.EDA.dat <- multiyear.tract.EDA.dat %>% 
+  dplyr::select(LST_scaled, POPDEN_scaled, HINC_scaled, PWHITE_scaled,
+                year, NAMELSAD10)
+
+# remove to save space
+rm(nb.changemods)
+rm(multiyear.tract.EDA.dat.sp)
+
+#######################################################
+
+# run the spatial error model - lst ~ HINC*year + PWHITE*year + NAMELSAD10
+lst.multiyear.whinc.ua.sperr <- errorsarlm(formula = LST_scaled ~ POPDEN_scaled +
+                                             HINC_scaled*year + PWHITE_scaled*year + NAMELSAD10, 
+                                               data = multiyear.tract.EDA.dat, lw.changemods, zero.policy = T)
+lst.multiyear.whinc.ua.sperr <- readRDS("C:/Users/User/Desktop/GreenInequityLocalDisk/models/spatialErrorMods/lstL5L7L8.multiyear.whinc.ua.sperr.67cities.rds") ## read in model
+summary(lst.multiyear.whinc.ua.sperr)
+
+# save mod (done)
+# write_rds(lst.multiyear.whinc.ua.sperr, "C:/Users/User/Desktop/GreenInequityLocalDisk/models/spatialErrorMods/lst.multiyear.whinc.ua.sperr.test.rds") 
+
+# calc Moran's I on model residuals - all good
+## I = -0.032177, p = 0.999
+moran.mc(resid(lst.multiyear.whinc.ua.sperr), 
+         lw.changemods, nsim=999, alternative="greater",
+         na.action = na.omit)
+
+# change in income inequity
+## 2000: -0.6673481; 2020: -0.6673481+0.4158119=-0.2515362 - decrease by factor of 2.65309
+
+# change in race inequity
+## 2000: -0.1594774; 2020: -0.1594774-0.3869594=-0.5464368 - increase by factor of 3.426422
+```
+
+# 4.1 plot LST inequity mod (income*year)
+```{r}
+# read in model
+# lst.multiyear.whinc.ua.sperr <- readRDS("C:/Users/User/Desktop/GreenInequityLocalDisk/models/spatialErrorMods/lstL5L7L8.multiyear.whinc.ua.sperr.67cities.rds") ## read in model
+
+# ------------------------------------------------------------------
+
+# LST_scaled ~ POPDEN_scaled + HINC_scaled*year + PWHITE_scaled*year + NAMELSAD10
+
+# plot interaction between whiteness and year
+
+## generate range of income values to use for model predictions
+HINC <- range(na.omit(multiyear.tract.EDA.dat$HINC_scaled)) ## c(-2, 2) # def range of predictor in standard scale
+HINC <- seq(from = HINC[1],to = HINC[2], length.out = 200) ## dummy temp evenly spread across range
+
+## create dataframe with other variables in model - full range of var of interest for each city
+### set up dataframe for first city
+data=data.frame(HINC_scaled = c(HINC, HINC), ## set vals for vars of interest
+                 ## set values for other variables
+                 PWHITE_scaled = rep(mean(multiyear.tract.EDA.dat$PWHITE_scaled, na.rm = T), length(HINC*2)),
+                 year = as.factor(c(rep("2000", length(HINC)), rep("2020", length(HINC)))),
+                 NAMELSAD10 = rep(unique(multiyear.tract.EDA.dat$NAMELSAD10)[1], length(HINC*2)),
+                 POPDEN_scaled = rep(mean(multiyear.tract.EDA.dat$POPDEN_scaled, 
+                                                          na.rm = T), length(HINC*2))) ## set up grid of values
+### append dataframes for the rest of the cities
+for (i in 2:length(unique(multiyear.tract.EDA.dat$NAMELSAD10))) {
+  data <- rbind(data,
+                data.frame(HINC_scaled = c(HINC, HINC), ## set vals for vars of interest
+                 ## set values for other variables
+                 PWHITE_scaled = rep(mean(multiyear.tract.EDA.dat$PWHITE_scaled, na.rm = T), length(HINC*2)),
+                 year = as.factor(c(rep("2000", length(HINC)), rep("2020", length(HINC)))),
+                 NAMELSAD10 = rep(unique(multiyear.tract.EDA.dat$NAMELSAD10)[i], length(HINC*2)),
+                 POPDEN_scaled = rep(mean(multiyear.tract.EDA.dat$POPDEN_scaled, 
+                                                          na.rm = T), length(HINC*2)))) ## set up grid of values
+}
+
+
+
+# for some reason code above results in NAMELSAD10 with 57 levels even though 
+# only 56 values - convert to character from factor to fix this
+data$NAMELSAD10 <- as.character(data$NAMELSAD10)
+
+# get model predictions for all cities
+pred.all <- predict(lst.multiyear.whinc.ua.sperr, newdata = data, lw = lw.changemods, pred.type = "TS")
+
+# join model predictions to data used to generate predictions
+data$pred <- pred.all[,1]
+
+# unscale variables
+data$HINC <- data$HINC_scaled*sd(multiyear.tract.EDA.dat$HINC)+mean(multiyear.tract.EDA.dat$HINC, na.rm = T)
+
+### calculate CI for scaled estimates and then unscale
+se = 0.0127073+0.0116071+0.0117380 ## using estimate standard error from income covariate + year +  income:year covariate
+
+data$plow <- (data$pred-2*sqrt(se)) ## calc lower CI
+data$phigh <- (data$pred +2*sqrt(se)) ## calc upper CI
+
+## create plot - plotting avg across all cities
+lst.multiyear.whinc.ua.sperr.plot <-
+  data %>%
+  # filter(NAMELSAD10 == "Los Angeles--Long Beach--Anaheim, CA Urbanized Area") %>% 
+  group_by(HINC, year) %>% 
+  summarize(pred = mean(pred),
+            plow = mean(plow),
+            phigh = mean(phigh)) %>% ## get avg across all cities
+  ggplot(aes((HINC), (pred), color = year, fill = year)) + 
+  
+  ## plot raw data
+  geom_point(data = multiyear.tract.EDA.dat, 
+             aes(HINC, LST, color = year, alpha = year), 
+             shape = 1) + 
+  #                color = exampleCity,
+  #                alpha = exampleCity,
+  #                shape = exampleCity)) +
+  # scale_color_manual(values = c("grey", "#b4392d")) +
+  # scale_shape_manual(values = c(0, 1)) + 
+  scale_alpha_manual(values = c(0.1, 0.08)) +
+  
+  # plot model predictions
+  geom_line(size = 1) + # overlay line
+  geom_ribbon(aes(ymin = ((plow)), ymax = ((phigh))), 
+              linetype = 2, alpha = .3) + # plot CI
+  
+  ylab("Average land surface temperature (°C)") +
+  xlab("Median household income (USD)") +
+  ## get commas in x axis labels and prevent scientific notation
+  scale_x_continuous(labels = scales::comma) +
+  scale_fill_manual("Year", aes(breaks = year), 
+                    values = c("#8952ce", "#650309")) +
+  scale_color_manual("Year", aes(breaks = year), 
+                    values = c("#8952ce", "#650309")) +
+  
+  ylim(20, 50) +
+  
+  theme(text = element_text(size = 20, family="Tahoma"), 
+        # axis.text.x = element_text(size =25, colour = "black"),
+        # axis.text.y = element_text(size = 23, colour = "black"), 
+        axis.title.x = element_text(size = 22,
+                                    ## increase margin btwn axis title and text
+                                    margin = margin(t = 5, r = 0, b = 0, l = 0)),
+        axis.title.y = element_text(size = 22, 
+                                    ## increase margin btwn axis title and text
+                                    margin = margin(t = 0, r = 5, b = 0, l = 0)),
+        legend.position = "none",
+        # legend.title = element_text(size = 14),
+        #panel.border = element_rect(colour = "black", fill=NA, size = 1.1),
+        #legend.box.background = element_rect(colour = "black", size = 1)
+        legend.background = element_blank())
+
+# get side density plots
+lst.multiyear.whinc.ua.sperr.plot <-
+  ggMarginal(lst.multiyear.whinc.ua.sperr.plot, type = "density", 
+           size = 9, ## change size of side density plots
+           groupColour = T,
+           groupFill = T ## fill density plots by year (set by original plot params)
+           )  
+
+lst.multiyear.whinc.ua.sperr.plot
+ggsave("manuscript/figures/lst.multiyear.whinc.ua.sperr.income.plot.tif", lst.multiyear.whinc.ua.sperr.plot, width = 7, height = 7)
+```
+
+
+
+
+# 4.1 plot LST inequity mod (whiteness*year)
+```{r}
+
+# ------------------------------------------------------------------
+
+# LST_scaled ~ POPDEN_scaled + HINC_scaled*year + PWHITE_scaled*year + NAMELSAD10
+
+# plot interaction between whiteness and year
+
+## generate range of income values to use for model predictions
+PWHITE <- range(na.omit(multiyear.tract.EDA.dat$PWHITE_scaled)) ## c(-2, 2) # def range of predictor in standard scale
+PWHITE <- seq(from = PWHITE[1],to = PWHITE[2], length.out = 200) ## dummy temp evenly spread across range
+
+## create dataframe with other variables in model - full range of var of interest for each city
+### set up dataframe for first city
+data=data.frame(PWHITE_scaled = c(PWHITE, PWHITE), ## set vals for vars of interest
+                 ## set values for other variables
+                 HINC_scaled = rep(mean(multiyear.tract.EDA.dat$HINC_scaled, na.rm = T), length(PWHITE*2)),
+                 year = as.factor(c(rep("2000", length(PWHITE)), rep("2020", length(PWHITE)))),
+                 NAMELSAD10 = rep(unique(multiyear.tract.EDA.dat$NAMELSAD10)[1], length(PWHITE*2)),
+                 POPDEN_scaled = rep(mean(multiyear.tract.EDA.dat$POPDEN_scaled, 
+                                                          na.rm = T), length(PWHITE*2))) ## set up grid of values
+### append dataframes for the rest of the cities
+for (i in 2:length(unique(multiyear.tract.EDA.dat$NAMELSAD10))) {
+  data <- rbind(data,
+                data.frame(PWHITE_scaled = c(PWHITE, PWHITE), ## set vals for vars of interest
+                 ## set values for other variables
+                 HINC_scaled = rep(mean(multiyear.tract.EDA.dat$HINC_scaled, na.rm = T), length(PWHITE*2)),
+                 year = as.factor(c(rep("2000", length(PWHITE)), rep("2020", length(PWHITE)))),
+                 NAMELSAD10 = rep(unique(multiyear.tract.EDA.dat$NAMELSAD10)[i], length(PWHITE*2)),
+                 POPDEN_scaled = rep(mean(multiyear.tract.EDA.dat$POPDEN_scaled, 
+                                                          na.rm = T), length(PWHITE*2)))) ## set up grid of values
+}
+
+
+
+# for some reason code above results in NAMELSAD10 with 57 levels even though 
+# only 56 values - convert to character from factor to fix this
+data$NAMELSAD10 <- as.character(data$NAMELSAD10)
+
+# get model predictions for all cities
+pred.all <- predict(lst.multiyear.whinc.ua.sperr, newdata = data, lw = lw.changemods, pred.type = "TS")
+
+# join model predictions to data used to generate predictions
+data$pred <- pred.all[,1]
+
+# unscale variables
+data$PWHITE <- data$PWHITE_scaled*sd(multiyear.tract.EDA.dat$PWHITE)+mean(multiyear.tract.EDA.dat$PWHITE, na.rm = T)
+
+### calculate CI for scaled estimates and then unscale
+se = 0.0127073+0.0116071+0.0117380 ## using estimate standard error from income covariate + year +  income:year covariate
+
+data$plow <- (data$pred-2*sqrt(se)) ## calc lower CI
+data$phigh <- (data$pred +2*sqrt(se)) ## calc upper CI
+
+## create plot - plotting avg across all cities
+lst.multiyear.whinc.ua.sperr.plot <-
+  data %>%
+  # filter(NAMELSAD10 == "Los Angeles--Long Beach--Anaheim, CA Urbanized Area") %>% 
+  group_by(PWHITE, year) %>% 
+  summarize(pred = mean(pred),
+            plow = mean(plow),
+            phigh = mean(phigh)) %>% ## get avg across all cities
+  ggplot(aes((PWHITE*100), (pred), color = year, fill = year)) + 
+  
+  ## plot raw data
+  geom_point(data = multiyear.tract.EDA.dat, 
+             aes(PWHITE*100, LST, color = year, alpha = year), 
+             shape = 1) + 
+  #                color = exampleCity,
+  #                alpha = exampleCity,
+  #                shape = exampleCity)) +
+  # scale_color_manual(values = c("grey", "#b4392d")) +
+  # scale_shape_manual(values = c(0, 1)) + 
+  scale_alpha_manual(values = c(0.1, 0.08)) +
+  
+  # plot model predictions
+  geom_line(size = 1) + # overlay line
+  geom_ribbon(aes(ymin = ((plow)), ymax = ((phigh))), 
+              linetype = 2, alpha = .5) + # plot CI
+  
+  ylab("Average land surface temperature (°C)") +
+  xlab("Percent white population") +
+  
+  scale_fill_manual("Year", aes(breaks = year), 
+                    values = c("#8952ce", "#650309")) +
+  scale_color_manual("Year", aes(breaks = year), 
+                    values = c("#8952ce", "#650309")) +
+  
+  ylim(20, 50) +
+  
+  theme(text = element_text(size = 20, family="Tahoma"), 
+        # axis.text.x = element_text(size =25, colour = "black"),
+        # axis.text.y = element_text(size = 23, colour = "black"), 
+        axis.title.x = element_text(size = 22,
+                                    ## increase margin btwn axis title and text
+                                    margin = margin(t = 5, r = 0, b = 0, l = 0)),
+        axis.title.y = element_text(size = 22, 
+                                    ## increase margin btwn axis title and text
+                                    margin = margin(t = 0, r = 5, b = 0, l = 0)),
+        legend.position = "none",
+        # legend.title = element_text(size = 14),
+        #panel.border = element_rect(colour = "black", fill=NA, size = 1.1),
+        #legend.box.background = element_rect(colour = "black", size = 1)
+        legend.background = element_blank())
+
+# get side density plots
+lst.multiyear.whinc.ua.sperr.plot <-
+  ggMarginal(lst.multiyear.whinc.ua.sperr.plot, type = "density", 
+           size = 9, ## change size of side density plots
+           groupColour = T,
+           groupFill = T ## fill density plots by year (set by original plot params)
+           )  
+
+lst.multiyear.whinc.ua.sperr.plot
+ggsave("manuscript/figures/lst.multiyear.whinc.ua.sperr.pwhite.plot.tif", lst.multiyear.whinc.ua.sperr.plot, width = 7, height = 7)
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
